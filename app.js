@@ -2,9 +2,9 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '5';
+const APP_VERSION = '7';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 4;
+const SCHEMA = 5;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
@@ -37,7 +37,7 @@ function standardDaten() {
     verein: '',                // Vereinsname, wird in der App eingetragen
     mitglieder: [],            // {id, name, aktiv}
     ereignisse: [              // {id, name, symbol, preis (Cent), aktiv}
-      { id: 'pumpe', name: 'Pumpe', symbol: '💨', preis: 20, aktiv: true },
+      { id: 'pumpe', name: 'Pumpe', symbol: 'X', preis: 20, aktiv: true },
       { id: 'neuner', name: 'Alle Neune', symbol: '🎳', preis: 0, aktiv: true },
       { id: 'kranz', name: 'Kranz', symbol: '👑', preis: 0, aktiv: true },
       ...NEUE_EREIGNISSE,
@@ -45,7 +45,7 @@ function standardDaten() {
     spielPreise: { gewonnen: 0, verloren: 50 },   // Cent pro Spiel
     spielVorlagen: STANDARD_VORLAGEN.map((v) => ({ ...v })),   // {name, wuerfe, runden, zaehlart, eingabe, wertung}
     kranzPunkte: 15,           // Punkte für einen Kranz beim Punkte-Erfassen
-    scoreAutoBuchen: true,     // beim Punkte-Erfassen: 0 = Pumpe, 9 = Alle Neune, Kranz = Kranz automatisch buchen
+    scoreAutoBuchen: true,     // beim Punkte-Erfassen: eine 9 bucht automatisch Alle Neune
     abende: [],                // {id, datum, erstellt, teilnehmer[], buchungen[], spiele[], abgeschlossen}
     aktuellerAbend: null,
     letzteSicherung: null,
@@ -68,6 +68,11 @@ function migrieren(d) {
     d.spielVorlagen = (d.spielVorlagen || []).map((v) => (typeof v === 'string'
       ? { ...SPIEL_STANDARD, ...(STANDARD_VORLAGEN.find((s) => s.name === v) || {}), name: v }
       : v));
+  }
+  // Schema 5: Pumpe wird als X dargestellt (nur wenn noch das alte Zeichen gesetzt ist)
+  if ((d.schema || 1) < 5) {
+    const pumpe = d.ereignisse.find((e) => e.id === 'pumpe');
+    if (pumpe && pumpe.symbol === '💨') pumpe.symbol = 'X';
   }
   d.schema = SCHEMA;
   return d;
@@ -343,12 +348,13 @@ function blattZeichnen() {
       <button class="zu" data-aktion="blatt-zu" aria-label="Schließen">✕</button>
     </div>
     <div class="blatt-koerper">
-      <div class="ereignisliste">
-        ${evs.map((e) => `
-          <div class="ereignis">
+      <p class="leise">Tippen = eins dazu. <b>Gedrückt halten und ziehen</b> = Reihenfolge ändern; die ersten ${SCHNELL_ANZAHL} stehen als Knopf in der Zeile.</p>
+      <div class="ereignisliste sortierbar">
+        ${evs.map((e, i) => `
+          <div class="ereignis ${i < SCHNELL_ANZAHL ? 'oben' : ''}" data-sort-id="${e.id}">
             <button class="plus" data-aktion="buchen" data-ereignis="${e.id}">
               <span class="symbol">${esc(e.symbol)}</span>
-              <span class="bez">${esc(e.name)}<span class="preis">${e.preis ? euro(e.preis) : 'kostenlos'}</span></span>
+              <span class="bez">${esc(e.name)}<span class="preis">${e.preis ? euro(e.preis) : 'kostenlos'}${i < SCHNELL_ANZAHL ? ' · <span class="marke">in der Zeile</span>' : ''}</span></span>
               <span class="anzahl">${z.ereignisse[e.id] || 0}</span>
             </button>
             <button class="minus" data-aktion="buchung-minus" data-ereignis="${e.id}" ${z.ereignisse[e.id] ? '' : 'disabled'} aria-label="${esc(e.name)} eins weniger">−</button>
@@ -393,19 +399,26 @@ function spielZeichnen() {
   const namen = [...new Set(daten.abende.flatMap((x) => x.spiele.map((sp) => sp.name)).filter(Boolean))]
     .filter((n) => !vorlagen.includes(n)).sort((x, y) => x.localeCompare(y, 'de'));
   const eigenerName = vorlagen.includes(s.name) ? '' : s.name;
+  // Meistgespielte zuerst (über alle Abende), sonst eingestellte Reihenfolge
+  const gespielt = new Map();
+  for (const x of daten.abende) for (const sp of x.spiele) if (!sp.einzeln && sp.name) gespielt.set(sp.name, (gespielt.get(sp.name) || 0) + 1);
+  const reihe = vorlagen.map((n, i) => [n, i]).sort((x, y) => (gespielt.get(y[0]) || 0) - (gespielt.get(x[0]) || 0) || x[1] - y[1]).map(([n]) => n);
+  const eigenesOffen = s.eigen || !!eigenerName;
   const zaehl = { g: 0, v: 0 };
   for (const w of Object.values(s.erg)) if (w in zaehl) zaehl[w]++;
   const p = daten.spielPreise;
   const seg = (id, wert, text) => `<button class="${wert} ${s.erg[id] === wert ? 'an' : ''}" data-aktion="spiel-setzen" data-id="${id}" data-wert="${wert}">${text}</button>`;
 
+  const altePos = $('#dlg-spiel-inhalt .wischreihe')?.scrollLeft || 0;
   $('#dlg-spiel-inhalt').innerHTML = `
     <div class="blatt-kopf"><h2>Spiel eintragen</h2><button class="zu" data-aktion="spiel-zu" aria-label="Schließen">✕</button></div>
     <div class="blatt-koerper">
-      <p class="schritt">1. Welches Spiel?</p>
-      <div class="chips">
-        ${vorlagen.map((n) => `<button class="chip ${s.name === n ? 'an' : ''}" data-aktion="spiel-vorlage" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
+      <p class="schritt">1. Welches Spiel? <span class="leise">(seitlich wischen)</span></p>
+      <div class="chips wischreihe">
+        ${reihe.map((n) => `<button class="chip ${s.name === n ? 'an' : ''}" data-aktion="spiel-vorlage" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
+        <button class="chip ${eigenesOffen ? 'an' : ''}" data-aktion="spiel-eigen">✏️ Anderes</button>
       </div>
-      <input type="text" id="spiel-name" class="abstand-klein" list="spielnamen" value="${esc(eigenerName)}" placeholder="… oder anderes Spiel eintippen" autocomplete="off">
+      ${eigenesOffen ? `<input type="text" id="spiel-name" class="abstand-klein" list="spielnamen" value="${esc(eigenerName)}" placeholder="Name des Spiels eintippen" autocomplete="off">` : ''}
       <datalist id="spielnamen">${namen.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <button class="knopf haupt breit abstand" data-aktion="score-setup">🎯 Punkte erfassen</button>
       <p class="leise mitte">oder ohne Punkte direkt das Ergebnis eintragen:</p>
@@ -424,6 +437,17 @@ function spielZeichnen() {
         Speichern (🏆 ${zaehl.g} · ❌ ${zaehl.v})
       </button>
     </div>`;
+  // Wischreihe nicht springen lassen, gewähltes Spiel aber immer ins Bild holen
+  const reiheEl = $('#dlg-spiel-inhalt .wischreihe');
+  if (reiheEl) {
+    reiheEl.scrollLeft = altePos;
+    const an = reiheEl.querySelector('.chip.an');
+    if (an) {
+      const l = an.offsetLeft - reiheEl.offsetLeft, r = l + an.offsetWidth;
+      if (l < reiheEl.scrollLeft + 16) reiheEl.scrollLeft = l - 16;
+      else if (r > reiheEl.scrollLeft + reiheEl.clientWidth - 16) reiheEl.scrollLeft = r - reiheEl.clientWidth + 16;
+    }
+  }
 }
 
 // ----- Sonderstrafen -----
@@ -498,16 +522,29 @@ function rundenPunkte(sp, wuerfe) {
 }
 const gesamtPunkte = (sp, id) => sp.wuerfe[id].reduce((s, w) => s + rundenPunkte(sp, w), 0);
 
-function wurfEintragen(p, kranz) {
+// Sondertasten im Zahlenfeld: Punkte und das Ereignis, das sie immer buchen
+const WURF_TASTEN = {
+  kranz: { ereignis: 'kranz', symbol: '👑', text: 'Kranz' },
+  pumpe: { ereignis: 'pumpe', symbol: 'X', text: 'Pumpe' },
+  durchlaeufer: { ereignis: 'durchlaeufer', symbol: '➡️', text: 'Durchläufer' },
+};
+// Zeichen einer Sondertaste: das in den Einstellungen gesetzte Symbol des Ereignisses
+const tastenSymbol = (art) => ereignis(WURF_TASTEN[art].ereignis)?.symbol || WURF_TASTEN[art].symbol;
+const wurfSymbol = (t) => (t.k ? tastenSymbol('kranz') : t.art ? tastenSymbol(t.art) : t.p);
+
+// art: null (Zahl), 'kranz', 'pumpe' oder 'durchlaeufer'
+function wurfEintragen(p, art) {
   const a = aktuellerAbend();
   const sp = a?.laufendesSpiel;
   const pos = sp && scorePosition(sp);
   if (!pos) return;
   const t = { p };
-  if (kranz) t.k = true;
+  if (art === 'kranz') t.k = true;
+  else if (art) t.art = art;
   sp.meldung = '';
-  if (sp.cfg.eingabe === 'wurf' && daten.scoreAutoBuchen) {
-    const eid = kranz ? 'kranz' : p === 0 ? 'pumpe' : p === 9 ? 'neuner' : null;
+  if (sp.cfg.eingabe === 'wurf') {
+    // Sondertasten buchen immer; eine 9 bucht Alle Neune nur, wenn eingeschaltet. Eine 0 bucht nichts.
+    const eid = art ? WURF_TASTEN[art].ereignis : p === 9 && daten.scoreAutoBuchen ? 'neuner' : null;
     const e = eid && ereignis(eid);
     if (e && e.aktiv) {
       const b = { id: neueId(), zeit: Date.now(), mitglied: pos.id, ereignis: e.id, preis: e.preis };
@@ -568,14 +605,16 @@ function scoreEingabeHtml(sp, pos) {
   const proWurf = sp.cfg.eingabe === 'wurf';
   const aktuell = sp.wuerfe[pos.id][pos.r] || [];
   const kaestchen = proWurf
-    ? Array.from({ length: n }, (_, i) => `<span class="wurf ${i === pos.w ? 'jetzt' : ''}">${aktuell[i] ? (aktuell[i].k ? '👑' : aktuell[i].p) : ''}</span>`).join('')
+    ? Array.from({ length: n }, (_, i) => `<span class="wurf ${i === pos.w ? 'jetzt' : ''}">${aktuell[i] ? wurfSymbol(aktuell[i]) : ''}</span>`).join('')
     : `<span class="wurf jetzt breit">${esc(ui.scoreZahl || '0')}</span>`;
   const taste = (w) => `<button class="taste" data-aktion="score-zahl" data-wert="${w}">${w}</button>`;
   const tasten = proWurf
     ? `${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(taste).join('')}
-       <button class="taste kranz" data-aktion="score-kranz">👑<small>Kranz</small></button>
+       <button class="taste kranz" data-aktion="score-kranz">${esc(tastenSymbol('kranz'))}<small>Kranz</small></button>
        ${taste(0)}
-       <button class="taste zurueck" data-aktion="score-zurueck" aria-label="Letzten Wurf löschen">⌫</button>`
+       <button class="taste zurueck" data-aktion="score-zurueck" aria-label="Letzten Wurf löschen">⌫</button>
+       <button class="taste halb" data-aktion="score-taste" data-art="pumpe">${esc(tastenSymbol('pumpe'))}<small>Pumpe (0)</small></button>
+       <button class="taste halb" data-aktion="score-taste" data-art="durchlaeufer">${esc(tastenSymbol('durchlaeufer'))}<small>Durchläufer (0)</small></button>`
     : `${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(taste).join('')}
        <button class="taste zurueck" data-aktion="score-zurueck" aria-label="Löschen">⌫</button>
        ${taste(0)}
@@ -828,7 +867,8 @@ function ansichtEinstellungen() {
     <h2>Punkte erfassen</h2>
     <label class="feld"><span>Punkte für einen Kranz</span>
       <input type="text" inputmode="numeric" value="${daten.kranzPunkte}" data-aendern="kranzpunkte"></label>
-    <button class="knopf breit" data-aktion="score-auto">${daten.scoreAutoBuchen ? '✅' : '⬜'} Beim Punkte-Erfassen automatisch buchen: 0 = Pumpe, 9 = Alle Neune, Kranz = Kranz</button>
+    <button class="knopf breit" data-aktion="score-auto">${daten.scoreAutoBuchen ? '✅' : '⬜'} Eine 9 bucht automatisch „Alle Neune“</button>
+    <p class="leise">Die Tasten Kranz, Pumpe und Durchläufer im Zahlenfeld buchen immer das passende Ereignis. Eine normale 0 bucht nichts.</p>
   </section>
 
   <section class="karte">
@@ -1067,15 +1107,16 @@ const aktionen = {
       ui.scoreZahl = ((ui.scoreZahl || '') + el.dataset.wert).replace(/^0+(?=\d)/, '').slice(0, 4);
       scoreZeichnen();
     } else {
-      wurfEintragen(+el.dataset.wert, false);
+      wurfEintragen(+el.dataset.wert, null);
     }
   },
-  'score-kranz'() { wurfEintragen(+daten.kranzPunkte || 0, true); },
+  'score-kranz'() { wurfEintragen(+daten.kranzPunkte || 0, 'kranz'); },
+  'score-taste'(el) { wurfEintragen(0, el.dataset.art); },
   'score-ok'() {
     if (ui.scoreZahl === undefined || ui.scoreZahl === '') return;
     const n = parseInt(ui.scoreZahl, 10) || 0;
     ui.scoreZahl = '';
-    wurfEintragen(n, false);
+    wurfEintragen(n, null);
   },
   'score-zurueck'() {
     const a = aktuellerAbend();
@@ -1211,7 +1252,14 @@ const aktionen = {
   'spiel-zu'() { $('#dlg-spiel').close(); },
   'spiel-vorlage'(el) {
     ui.spiel.name = ui.spiel.name === el.dataset.name ? '' : el.dataset.name;
+    ui.spiel.eigen = false;
     spielZeichnen();
+  },
+  'spiel-eigen'() {
+    ui.spiel.eigen = true;
+    if (vorlage(ui.spiel.name)) ui.spiel.name = '';
+    spielZeichnen();
+    $('#spiel-name')?.focus();
   },
   'spiel-setzen'(el) {
     ui.spiel.erg[el.dataset.id] = el.dataset.wert;
@@ -1457,6 +1505,7 @@ const aenderungen = {
 document.addEventListener('click', (e) => {
   const el = e.target.closest('[data-aktion]');
   if (!el || el.disabled) return;
+  if (Date.now() - klickSperreBis < 0) return;   // Loslassen nach dem Ziehen ist kein Tipp
   aktionen[el.dataset.aktion]?.(el, e);
 });
 document.addEventListener('change', (e) => {
@@ -1472,6 +1521,80 @@ document.addEventListener('keydown', (e) => {
     aktionen[e.target.dataset.enter]?.(e.target);
   }
 });
+
+// ---------- Sortieren per Gedrückthalten und Ziehen ----------
+
+let zug = null;
+let klickSperreBis = 0;
+const HALTEZEIT_MS = 450;
+
+document.addEventListener('pointerdown', (e) => {
+  const zeile = e.target.closest('.sortierbar .ereignis');
+  if (!zeile || e.target.closest('.minus') || zug) return;
+  zug = { zeile, startX: e.clientX, startY: e.clientY, aktiv: false };
+  zug.timer = setTimeout(zugStarten, HALTEZEIT_MS);
+});
+document.addEventListener('pointermove', (e) => {
+  if (!zug) return;
+  if (!zug.aktiv) {
+    // Wer vor Ablauf der Haltezeit bewegt, will scrollen
+    if (Math.hypot(e.clientX - zug.startX, e.clientY - zug.startY) > 10) zugEnde(false);
+    return;
+  }
+  e.preventDefault();
+  zugBewegen(e.clientY);
+});
+document.addEventListener('pointerup', () => { if (zug) zugEnde(true); });
+document.addEventListener('pointercancel', () => { if (zug) zugEnde(false); });
+// Während des Ziehens nicht scrollen und kein Kontextmenü
+document.addEventListener('touchmove', (e) => { if (zug?.aktiv) e.preventDefault(); }, { passive: false });
+document.addEventListener('contextmenu', (e) => { if (e.target.closest('.sortierbar')) e.preventDefault(); });
+
+function zugStarten() {
+  if (!zug) return;
+  const elemente = [...zug.zeile.parentElement.querySelectorAll(':scope > .ereignis')];
+  const r0 = elemente[0].getBoundingClientRect();
+  const r1 = elemente[1]?.getBoundingClientRect();
+  Object.assign(zug, {
+    aktiv: true, elemente,
+    index: elemente.indexOf(zug.zeile),
+    schritt: r1 ? r1.top - r0.top : r0.height,
+  });
+  zug.ziel = zug.index;
+  zug.zeile.classList.add('gezogen');
+  vibrieren();
+}
+
+function zugBewegen(y) {
+  const dy = y - zug.startY;
+  const n = zug.elemente.length;
+  zug.ziel = Math.max(0, Math.min(n - 1, zug.index + Math.round(dy / zug.schritt)));
+  zug.elemente.forEach((el, i) => {
+    if (el === zug.zeile) { el.style.transform = `translateY(${dy}px)`; return; }
+    const verschieben = (i > zug.index && i <= zug.ziel) ? -zug.schritt : (i < zug.index && i >= zug.ziel) ? zug.schritt : 0;
+    el.style.transform = verschieben ? `translateY(${verschieben}px)` : '';
+  });
+}
+
+function zugEnde(uebernehmen) {
+  const z = zug;
+  zug = null;
+  clearTimeout(z.timer);
+  if (!z.aktiv) return;
+  klickSperreBis = Date.now() + 400;
+  z.elemente.forEach((el) => { el.style.transform = ''; });
+  z.zeile.classList.remove('gezogen');
+  if (uebernehmen && z.ziel !== z.index) {
+    const ids = z.elemente.map((el) => el.dataset.sortId);
+    const [weg] = ids.splice(z.index, 1);
+    ids.splice(z.ziel, 0, weg);
+    // Neue Reihenfolge der sichtbaren (aktiven) Ereignisse, ausgeschaltete hinten anhängen
+    const neu = ids.map((id) => ereignis(id)).filter(Boolean);
+    daten.ereignisse = [...neu, ...daten.ereignisse.filter((e) => !ids.includes(e.id))];
+    speichern();
+    zeichnen();
+  }
+}
 
 for (const dlg of document.querySelectorAll('dialog')) {
   // Tippen auf den abgedunkelten Rand schließt das Blatt

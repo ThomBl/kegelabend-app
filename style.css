@@ -335,7 +335,9 @@ dialog.blatt.voll { height: min(100dvh - 24px, 900px); }
 .wurf.jetzt { border-color: var(--gold); }
 .wurf.breit { width: auto; min-width: 120px; padding: 0 16px; }
 .meldung { text-align: center; min-height: 1.4em; margin: 8px 0; color: var(--gruen-hell); font-weight: 600; font-size: .95rem; }
-.tastatur { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tastatur { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
+.tastatur .taste { grid-column: span 2; }
+.tastatur .taste.halb { grid-column: span 3; font-size: 1.4rem; }
 .taste {
   min-height: 62px; border-radius: 14px; border: 1px solid var(--linie);
   background: var(--flaeche-2); font-size: 1.7rem; font-weight: 700;
@@ -349,3 +351,21 @@ dialog.blatt.voll { height: min(100dvh - 24px, 900px); }
 table.punkte th:first-child, table.punkte td:first-child { position: static; }
 table.punkte tr.jetzt td { background: color-mix(in srgb, var(--gold) 18%, var(--flaeche)); font-weight: 700; }
 .ergebniszeile .platz { width: 1.8em; color: var(--text-leise); font-weight: 700; }
+
+/* Text-Symbole wie das X der Pumpe kräftig darstellen */
+.direkt .symbol, .ereignis .symbol, .wurf, .taste { font-weight: 800; }
+
+/* Sortieren per Gedrückthalten */
+.sortierbar .ereignis { transition: transform .15s ease; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.sortierbar .ereignis.gezogen { transition: none; position: relative; z-index: 2; }
+.sortierbar .ereignis.gezogen .plus { background: var(--gruen); color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.35); transform: scale(1.02); }
+.sortierbar .ereignis.oben .plus { border-color: color-mix(in srgb, var(--gold) 55%, var(--linie)); }
+.marke { color: var(--gold); font-weight: 700; }
+
+/* Spielauswahl als eine Reihe zum Wischen */
+.chips.wischreihe {
+  flex-wrap: nowrap; overflow-x: auto; scroll-snap-type: x proximity;
+  margin: 0 -16px; padding: 2px 16px 6px; scrollbar-width: none;
+}
+.chips.wischreihe::-webkit-scrollbar { display: none; }
+.chips.wischreihe .chip { flex: none; white-space: nowrap; scroll-snap-align: start; }
