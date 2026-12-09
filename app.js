@@ -2,7 +2,7 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '13';
+const APP_VERSION = '14';
 const SPEICHER_KEY = 'kegelabend-daten';
 const SCHEMA = 8;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
@@ -50,6 +50,7 @@ function standardDaten() {
       KLINGEL,
     ],
     spielPreise: { gewonnen: 0, verloren: 50 },   // Cent pro Spiel
+    startgebuehr: 0,           // Cent pro Person und Abend (Bahn), wird beim Abendstart in den Abend übernommen
     spielVorlagen: STANDARD_VORLAGEN.map((v) => ({ ...v })),   // {name, wuerfe, runden, zaehlart, eingabe, wertung}
     kranzPunkte: 15,           // Holz für einen Kranz beim Würfe-Erfassen
     wuerfeProDurchgang: 3,     // nach so vielen Einzelwürfen ist der Nächste dran
@@ -179,7 +180,12 @@ function auswerten(abende) {
     return r.get(id);
   };
   for (const a of abende) {
-    for (const t of a.teilnehmer) zeile(t).abende.add(a.id);
+    for (const t of a.teilnehmer) {
+      const z = zeile(t);
+      z.abende.add(a.id);
+      z.start += a.startgebuehr || 0;
+      z.betrag += a.startgebuehr || 0;
+    }
     for (const b of a.buchungen) {
       const z = zeile(b.mitglied);
       z.ereignisse[b.ereignis] = (z.ereignisse[b.ereignis] || 0) + 1;
@@ -201,7 +207,7 @@ function auswerten(abende) {
 // Funktionsdeklaration, damit die Migration sie schon beim Laden nutzen kann
 function leereZeile() {
   return {
-    ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set(),
+    ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, start: 0, abende: new Set(),
     holz: 0, wurfAnzahl: 0, holzEinzeln: 0, holzAbende: new Set(),
   };
 }
@@ -213,10 +219,12 @@ function benutzteEreignisse(abende) {
 }
 const kasse = (ausw) => [...ausw.values()].reduce((s, z) => s + z.betrag, 0);
 // Bezahlte bzw. offene Beträge eines Abends
+// bezahltSumme: alles Bezahlte; kassenSumme: davon ohne Startgebühr (die geht an die Bahn, nicht in die Vereinskasse)
 const bezahltSumme = (a, ausw = auswerten([a])) => [...ausw].reduce((s, [id, z]) => s + (a.bezahlt?.[id] ? z.betrag : 0), 0);
+const kassenSumme = (a, ausw = auswerten([a])) => [...ausw].reduce((s, [id, z]) => s + (a.bezahlt?.[id] ? z.betrag - z.start : 0), 0);
 const kassenAbende = () => daten.abende.filter((a) => !daten.kasse.datum || a.datum > daten.kasse.datum);
 // Vereinskasse: eingetragener Stand plus alles, was an späteren Abenden bezahlt wurde
-const kassenstand = () => daten.kasse.betrag + kassenAbende().reduce((s, a) => s + bezahltSumme(a), 0);
+const kassenstand = () => daten.kasse.betrag + kassenAbende().reduce((s, a) => s + kassenSumme(a), 0);
 const offenGesamt = () => daten.abende.reduce((s, a) => s + kasse(auswerten([a])) - bezahltSumme(a), 0);
 // Sicherung fällig, wenn seit der letzten Sicherung ein Abend beendet wurde
 const sicherungFaellig = () => daten.abende.some((a) => a.abgeschlossen && (a.beendet || 0) > Math.max(daten.letzteSicherung || 0, daten.sicherungSpaeter || 0));
@@ -497,7 +505,7 @@ function blattZeichnen() {
   const id = ui.blatt.id;
   const z = auswerten([a]).get(id) || leereZeile();
   const evs = daten.ereignisse.filter((e) => e.aktiv);
-  const hatEintraege = z.betrag || z.gewonnen || z.verloren || z.holz || Object.keys(z.ereignisse).length;
+  const hatEintraege = (z.betrag - z.start) || z.gewonnen || z.verloren || z.holz || Object.keys(z.ereignisse).length;
   const vorschlaege = sonderVorschlaege();
   ziel.innerHTML = `
     <div class="blatt-kopf">
@@ -805,6 +813,7 @@ function abrechnungText(a) {
     const sonder = a.buchungen.filter((b) => b.mitglied === id && b.ereignis === SONDER.id);
     if (sonder.length) teile.push(`Sonderstrafe: ${sonder.map((b) => `${b.grund} ${euro(b.preis)}`).join(', ')}`);
     if (z.holz) teile.unshift(`${z.holz} Holz`);
+    if (z.start) teile.unshift(`Start ${euro(z.start)}`);
     if (z.gewonnen) teile.push(`gewonnen ${z.gewonnen}`);
     if (z.verloren) teile.push(`verloren ${z.verloren}`);
     return `${mitgliedName(id)}: ${euro(z.betrag)}${teile.length ? ` (${teile.join(', ')})` : ''}${z.betrag && a.bezahlt?.[id] ? ' ✓ bezahlt' : ''}`;
@@ -836,18 +845,18 @@ function ansichtAbrechnung() {
         <thead><tr>
           <th>Name</th>
           ${evs.map((e) => `<th title="${esc(e.name)}">${esc(e.symbol)} ${esc(e.name)}</th>`).join('')}
-          <th>🏆</th><th>👎</th><th>🎯 Holz</th><th>Betrag</th>
+          ${a.startgebuehr ? '<th>Start</th>' : ''}<th>🏆</th><th>👎</th><th>🎯 Holz</th><th>Betrag</th>
         </tr></thead>
         <tbody>
           ${personen.map((id) => {
             const z = ausw.get(id) || leereZeile();
-            return `<tr><td>${esc(mitgliedName(id))}</td>${evs.map((e) => zelle(z.ereignisse[e.id])).join('')}${zelle(z.gewonnen)}${zelle(z.verloren)}${zelle(z.holz)}<td class="summe">${euro(z.betrag)}</td></tr>`;
+            return `<tr><td>${esc(mitgliedName(id))}</td>${evs.map((e) => zelle(z.ereignisse[e.id])).join('')}${a.startgebuehr ? `<td class="${z.start ? '' : 'null'}">${euro(z.start)}</td>` : ''}${zelle(z.gewonnen)}${zelle(z.verloren)}${zelle(z.holz)}<td class="summe">${euro(z.betrag)}</td></tr>`;
           }).join('')}
         </tbody>
         <tfoot><tr>
           <td>Gesamt</td>
           ${evs.map((e) => `<td>${summe((z) => z.ereignisse[e.id] || 0)}</td>`).join('')}
-          <td>${summe((z) => z.gewonnen)}</td><td>${summe((z) => z.verloren)}</td><td>${summe((z) => z.holz)}</td><td>${euro(summe((z) => z.betrag))}</td>
+          ${a.startgebuehr ? `<td>${euro(summe((z) => z.start))}</td>` : ''}<td>${summe((z) => z.gewonnen)}</td><td>${summe((z) => z.verloren)}</td><td>${summe((z) => z.holz)}</td><td>${euro(summe((z) => z.betrag))}</td>
         </tr></tfoot>
       </table>
     </div>
@@ -857,7 +866,7 @@ function ansichtAbrechnung() {
       ${personen.filter((id) => (ausw.get(id) || leereZeile()).betrag).map((id) => `
         <button class="chip ${a.bezahlt?.[id] ? 'an' : ''}" data-aktion="bezahlt" data-id="${id}">${a.bezahlt?.[id] ? '✓ ' : ''}${esc(mitgliedName(id))} · ${euro(ausw.get(id).betrag)}</button>`).join('')}
     </div>
-    <p class="leise">Bezahlt ${euro(bezahltSumme(a, ausw))} von ${euro(kasse(ausw))}${kasse(ausw) - bezahltSumme(a, ausw) > 0 ? ` · offen ${euro(kasse(ausw) - bezahltSumme(a, ausw))}` : ' · alles bezahlt ✓'}. Nur Bezahltes zählt zur Vereinskasse.</p>` : ''}
+    <p class="leise">Bezahlt ${euro(bezahltSumme(a, ausw))} von ${euro(kasse(ausw))}${kasse(ausw) - bezahltSumme(a, ausw) > 0 ? ` · offen ${euro(kasse(ausw) - bezahltSumme(a, ausw))}` : ' · alles bezahlt ✓'}. Nur Bezahltes zählt zur Vereinskasse${a.startgebuehr ? ` (ohne Startgebühr ${euro(a.startgebuehr)}, die ist für die Bahn)` : ''}.</p>` : ''}
     <div class="zeile abstand">
       <button class="knopf" data-aktion="teilen">📤 Teilen / Kopieren</button>
       ${laeuft ? `<button class="knopf haupt" data-aktion="abend-beenden">✅ Abend beenden</button>` : ''}
@@ -898,7 +907,7 @@ function ansichtStatistik() {
     spitze('📈 Bester Holz-Schnitt pro Abend', schnittAbend, (n) => `Ø ${n} Holz`),
     spitze('🏆 Meiste Siege', (z) => z.gewonnen),
     spitze('📈 Beste Siegquote (ab 5 Spielen)', (z) => (z.gewonnen + z.verloren >= 5 ? quote(z) : null), (n) => `${n} %`, 0),
-    spitze('💶 Größter Kassenbeitrag', (z) => z.betrag, euro),
+    spitze('💶 Größter Kassenbeitrag', (z) => z.betrag - z.start, euro),
   ].join('');
 
   return `
@@ -1013,6 +1022,10 @@ function ansichtEinstellungen() {
       <label class="feld" style="flex:1"><span>Verloren (€ pro Spiel)</span>
         <input type="text" inputmode="decimal" value="${preisText(daten.spielPreise.verloren)}" data-aendern="spielpreis" data-art="verloren"></label>
     </div>
+    <h3>Startgebühr</h3>
+    <label class="feld"><span>Pro Person und Abend in € (für die Bahn)</span>
+      <input type="text" inputmode="decimal" value="${preisText(daten.startgebuehr)}" data-aendern="startgebuehr"></label>
+    <p class="leise">Wird beim Abendstart jedem Teilnehmer (auch später dazugekommenen) berechnet und steht in der Abrechnung. Sie zählt nicht zur Vereinskasse. Gilt ab dem nächsten Abend.</p>
     <p class="leise">Preisänderungen gelten nur für neue Buchungen; schon Gebuchtes behält seinen Preis.</p>
   </section>
 
@@ -1127,7 +1140,7 @@ const aktionen = {
   'abend-starten'() {
     const teilnehmer = [...ui.startAuswahl].filter((id) => mitglied(id)?.aktiv);
     if (!teilnehmer.length) return;
-    const a = { id: neueId(), datum: ui.startDatum || heute(), erstellt: Date.now(), teilnehmer, buchungen: [], spiele: [], abgeschlossen: false };
+    const a = { id: neueId(), datum: ui.startDatum || heute(), erstellt: Date.now(), teilnehmer, buchungen: [], spiele: [], abgeschlossen: false, startgebuehr: daten.startgebuehr || 0 };
     daten.abende.push(a);
     daten.aktuellerAbend = a.id;
     ui.startAuswahl = null;
@@ -1606,6 +1619,14 @@ const aenderungen = {
     if (datei) logoEinlesen(datei);
   },
   kranzpunkte(el) { daten.kranzPunkte = Math.max(0, parseInt(el.value, 10) || 0); speichern(); zeichnen(); },
+  startgebuehr(el) {
+    daten.startgebuehr = parseEuro(el.value);
+    // Läuft ein Abend ohne Buchungen, gleich mit übernehmen
+    const a = aktuellerAbend();
+    if (a && !a.buchungen.length && !a.spiele.length) a.startgebuehr = daten.startgebuehr;
+    speichern();
+    zeichnen();
+  },
   spielpreis(el) { daten.spielPreise[el.dataset.art] = parseEuro(el.value); speichern(); zeichnen(); },
   import(el) {
     const datei = el.files?.[0];
