@@ -151,19 +151,20 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
 .spielerliste > * { min-width: 0; }
 @media (min-width: 900px) { .spielerliste { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
 .spielerzeile {
-  display: flex; align-items: stretch; gap: 6px;
+  display: flex; flex-direction: column; gap: 4px;
   background: var(--flaeche); border: 1px solid var(--linie);
   border-radius: var(--radius); padding: 6px;
 }
 .spielerzeile .wer {
-  flex: 1; min-width: 0; text-align: left;
+  min-width: 0; text-align: left;
   background: transparent; border: 0; padding: 4px 6px;
-  display: flex; flex-direction: column; justify-content: center;
+  display: flex; align-items: baseline; justify-content: space-between; gap: 10px;
 }
+.knopfreihe { display: flex; gap: 5px; }
 .spielerzeile .name { font-size: 1.15rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .spielerzeile .betrag { font-size: .9rem; color: var(--gruen-hell); font-weight: 600; }
 .direkt {
-  flex: none; width: 54px; min-height: 58px;
+  flex: 1 1 0; min-width: 0; min-height: 58px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
   border-radius: 12px; border: 1px solid var(--linie); background: var(--flaeche-2);
 }
@@ -171,8 +172,9 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
 .direkt .anzahl { font-size: .95rem; font-weight: 700; }
 .direkt .anzahl.null { color: var(--text-leise); font-weight: 400; }
 .direkt:active { background: var(--gruen); color: #fff; transform: scale(.95); }
-.direkt.mehr { width: 44px; font-size: 1.4rem; background: transparent; }
-@media (max-width: 360px) { .direkt { width: 50px; } .direkt.mehr { width: 36px; } }
+.direkt.mehr { flex: 0 0 40px; font-size: 1.4rem; background: transparent; }
+.direkt.sieg { border-color: color-mix(in srgb, var(--sieg) 45%, var(--linie)); }
+.direkt.niederlage { border-color: color-mix(in srgb, var(--rot) 45%, var(--linie)); }
 
 /* Schritte im Spiel-Blatt */
 .schritt { font-weight: 700; margin: 4px 0 8px; }

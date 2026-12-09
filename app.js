@@ -2,12 +2,18 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '3';
+const APP_VERSION = '4';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 2;
+const SCHEMA = 3;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
+
+// Seit Schema 3 in der Grundausstattung; ältere Speicherstände bekommen sie per Migration.
+const NEUE_EREIGNISSE = [
+  { id: 'hinterholz', name: 'Hinterholz', symbol: '🪵', preis: 0, aktiv: true },
+  { id: 'durchlaeufer', name: 'Durchläufer', symbol: '➡️', preis: 0, aktiv: true },
+];
 
 function standardDaten() {
   return {
@@ -18,6 +24,7 @@ function standardDaten() {
       { id: 'pumpe', name: 'Pumpe', symbol: '💨', preis: 20, aktiv: true },
       { id: 'neuner', name: 'Alle Neune', symbol: '🎳', preis: 0, aktiv: true },
       { id: 'kranz', name: 'Kranz', symbol: '👑', preis: 0, aktiv: true },
+      ...NEUE_EREIGNISSE,
     ],
     spielPreise: { gewonnen: 0, verloren: 50 },   // Cent pro Spiel
     spielVorlagen: [           // Auswahl beim Spiel eintragen, in den Einstellungen pflegbar
@@ -34,6 +41,13 @@ function migrieren(d) {
   const s = standardDaten();
   if (!d || typeof d !== 'object') return s;
   for (const k of Object.keys(s)) if (d[k] === undefined) d[k] = s[k];
+  // Schema 3: neue Standard-Ereignisse ergänzen, falls es sie (auch unter gleichem Namen) noch nicht gibt
+  if ((d.schema || 1) < 3) {
+    for (const neu of NEUE_EREIGNISSE) {
+      const da = d.ereignisse.some((e) => e.id === neu.id || e.name.toLowerCase() === neu.name.toLowerCase());
+      if (!da) d.ereignisse.push({ ...neu });
+    }
+  }
   d.schema = SCHEMA;
   return d;
 }
@@ -203,29 +217,36 @@ function laufenderAbend(a) {
   const schnell = daten.ereignisse.filter((e) => e.aktiv).slice(0, SCHNELL_ANZAHL);
   const zeilen = [...a.teilnehmer].sort(nachName).map((id) => {
     const z = ausw.get(id) || leereZeile();
-    const spiele = z.gewonnen || z.verloren ? ` · 🏆${z.gewonnen} ❌${z.verloren}` : '';
+    const direkt = (aktion, extra, symbol, n, text, klasse = '') => `
+      <button class="direkt ${klasse}" data-aktion="${aktion}" data-id="${id}" ${extra} aria-label="${esc(text)} für ${esc(mitgliedName(id))}">
+        <span class="symbol">${symbol}</span>
+        <span class="anzahl ${n ? '' : 'null'}">${n || 0}</span>
+      </button>`;
     return `
       <div class="spielerzeile">
         <button class="wer" data-aktion="spieler-oeffnen" data-id="${id}">
           <span class="name">${esc(mitgliedName(id))}</span>
-          <span class="betrag">${euro(z.betrag)}${spiele}</span>
+          <span class="betrag">${euro(z.betrag)}</span>
         </button>
-        ${schnell.map((e) => `
-          <button class="direkt" data-aktion="schnell-buchen" data-id="${id}" data-ereignis="${e.id}" aria-label="${esc(e.name)} für ${esc(mitgliedName(id))}">
-            <span class="symbol">${esc(e.symbol)}</span>
-            <span class="anzahl ${z.ereignisse[e.id] ? '' : 'null'}">${z.ereignisse[e.id] || 0}</span>
-          </button>`).join('')}
-        <button class="direkt mehr" data-aktion="spieler-oeffnen" data-id="${id}" aria-label="Alles für ${esc(mitgliedName(id))}">⋯</button>
+        <div class="knopfreihe">
+          ${schnell.map((e) => direkt('schnell-buchen', `data-ereignis="${e.id}"`, esc(e.symbol), z.ereignisse[e.id], e.name)).join('')}
+          ${direkt('schnell-spiel', 'data-art="g"', '🏆', z.gewonnen, 'Spiel gewonnen', 'sieg')}
+          ${direkt('schnell-spiel', 'data-art="v"', '❌', z.verloren, 'Spiel verloren', 'niederlage')}
+          <button class="direkt mehr" data-aktion="spieler-oeffnen" data-id="${id}" aria-label="Alles für ${esc(mitgliedName(id))}">⋯</button>
+        </div>
       </div>`;
   }).join('');
-  const legende = schnell.map((e) => `${esc(e.symbol)} ${esc(e.name)}`).join(' · ');
+  const legende = [...schnell.map((e) => `${esc(e.symbol)} ${esc(e.name)}`), '🏆 gewonnen', '❌ verloren'].join(' · ');
 
   const eintraege = [
     ...a.buchungen.map((b) => {
       const e = ereignis(b.ereignis);
       return { typ: 'buchung', id: b.id, zeit: b.zeit, text: `${e?.symbol ?? ''} <b>${esc(mitgliedName(b.mitglied))}</b>: ${esc(e?.name ?? '?')}` };
     }),
-    ...a.spiele.map((s) => ({
+    ...a.spiele.map((s) => (s.einzeln ? {
+      typ: 'spiel', id: s.id, zeit: s.zeit,
+      text: s.gewonnen.length ? `🏆 <b>${esc(mitgliedName(s.gewonnen[0]))}</b>: Spiel gewonnen` : `❌ <b>${esc(mitgliedName(s.verloren[0]))}</b>: Spiel verloren`,
+    } : {
       typ: 'spiel', id: s.id, zeit: s.zeit,
       text: `🏁 <b>${esc(s.name || 'Spiel')}</b> – 🏆 ${esc(s.gewonnen.map(mitgliedName).join(', ') || '–')} · ❌ ${esc(s.verloren.map(mitgliedName).join(', ') || '–')}`,
     })),
@@ -235,7 +256,7 @@ function laufenderAbend(a) {
   return `
   <div class="abendkopf">
     <div class="datum">${esc(datumLang(a.datum))}</div>
-    <div class="leise">${a.teilnehmer.length} dabei · ${a.spiele.length} ${a.spiele.length === 1 ? 'Spiel' : 'Spiele'} · Kasse ${euro(kasse(ausw))}</div>
+    <div class="leise">${a.teilnehmer.length} dabei · ${((n) => `${n} ${n === 1 ? 'Spiel' : 'Spiele'} · `)(a.spiele.filter((x) => !x.einzeln).length)}Kasse ${euro(kasse(ausw))}</div>
   </div>
   <p class="leise">${legende ? `Knopf antippen = eins dazu (${legende}). ` : ''}Name oder ⋯ antippen = alles andere.</p>
   <div class="spielerliste">${zeilen}</div>
@@ -303,7 +324,17 @@ function blattZeichnen() {
           </div>`).join('')}
       </div>
       ${evs.length ? '' : '<p class="leer">Keine Ereignisse aktiv. Lege welche unter Einstellungen an.</p>'}
-      <p class="leise abstand">Spiele heute: 🏆 ${z.gewonnen} gewonnen · ❌ ${z.verloren} verloren</p>
+      <div class="ereignisliste abstand">
+        ${[['g', '🏆', 'Spiel gewonnen', daten.spielPreise.gewonnen, z.gewonnen], ['v', '❌', 'Spiel verloren', daten.spielPreise.verloren, z.verloren]].map(([art, sym, text, preis, n]) => `
+          <div class="ereignis">
+            <button class="plus" data-aktion="blatt-spiel" data-art="${art}">
+              <span class="symbol">${sym}</span>
+              <span class="bez">${text}<span class="preis">${preis ? euro(preis) : 'kostenlos'}</span></span>
+              <span class="anzahl">${n}</span>
+            </button>
+            <button class="minus" data-aktion="spiel-minus" data-art="${art}" ${n ? '' : 'disabled'} aria-label="${text} eins weniger">−</button>
+          </div>`).join('')}
+      </div>
       ${hatEintraege ? '' : `<button class="knopf gefahr breit" data-aktion="teilnehmer-raus">Heute doch nicht dabei</button>`}
     </div>`;
 }
@@ -587,6 +618,20 @@ function mitgliedAnlegen(eingabeId) {
   return m;
 }
 
+// Ein Spielergebnis für eine einzelne Person (Direktknopf 🏆/❌).
+function spielEinzeln(id, art) {
+  const a = aktuellerAbend();
+  if (!a) return null;
+  const s = {
+    id: neueId(), zeit: Date.now(), name: '', einzeln: true,
+    gewonnen: art === 'g' ? [id] : [], verloren: art === 'v' ? [id] : [],
+    preisGewonnen: daten.spielPreise.gewonnen, preisVerloren: daten.spielPreise.verloren,
+  };
+  a.spiele.push(s);
+  speichern();
+  return s;
+}
+
 function bildschirmWachHalten() {
   // Hält den Bildschirm an, solange ein Abend läuft (wo unterstützt).
   const soll = !!daten.aktuellerAbend && document.visibilityState === 'visible';
@@ -662,6 +707,37 @@ const aktionen = {
       text: 'Rückgängig',
       tun: () => { a.buchungen = a.buchungen.filter((x) => x.id !== b.id); speichern(); zeichnen(); },
     });
+  },
+  'schnell-spiel'(el) {
+    const id = el.dataset.id;
+    const s = spielEinzeln(id, el.dataset.art);
+    if (!s) return;
+    vibrieren();
+    zeichnen();
+    hinweis(`${el.dataset.art === 'g' ? '🏆 Gewonnen' : '❌ Verloren'}: ${mitgliedName(id)}`, {
+      text: 'Rückgängig',
+      tun: () => { const a = aktuellerAbend(); if (a) { a.spiele = a.spiele.filter((x) => x.id !== s.id); speichern(); zeichnen(); } },
+    });
+  },
+  'blatt-spiel'(el) {
+    if (ui.blatt?.art !== 'spieler') return;
+    if (spielEinzeln(ui.blatt.id, el.dataset.art)) { vibrieren(); zeichnen(); }
+  },
+  'spiel-minus'(el) {
+    const a = aktuellerAbend();
+    if (!a || ui.blatt?.art !== 'spieler') return;
+    const id = ui.blatt.id;
+    const feld = el.dataset.art === 'g' ? 'gewonnen' : 'verloren';
+    // Letztes Spiel suchen, in dem die Person so gewertet ist, und sie dort herausnehmen
+    for (let i = a.spiele.length - 1; i >= 0; i--) {
+      const s = a.spiele[i];
+      if (!s[feld].includes(id)) continue;
+      s[feld] = s[feld].filter((x) => x !== id);
+      if (!s.gewonnen.length && !s.verloren.length) a.spiele.splice(i, 1);
+      break;
+    }
+    speichern();
+    zeichnen();
   },
   buchen(el) {
     const a = aktuellerAbend();

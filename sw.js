@@ -1,6 +1,6 @@
 // Service Worker: hält die App-Dateien offline vor.
 // CACHE bei jeder Änderung zusammen mit APP_VERSION in app.js hochzählen.
-const CACHE = 'kegelabend-v3';
+const CACHE = 'kegelabend-v4';
 const DATEIEN = [
   './',
   './index.html',
