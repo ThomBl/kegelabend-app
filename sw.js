@@ -1,6 +1,7 @@
-// Service Worker: hält die App-Dateien offline vor.
+// Service Worker: Mit Netz immer die neueste Version laden, ohne Netz (oder bei sehr
+// langsamem Netz auf der Kegelbahn) die zuletzt gespeicherte nehmen.
 // CACHE bei jeder Änderung zusammen mit APP_VERSION in app.js hochzählen.
-const CACHE = 'kegelabend-v4';
+const CACHE = 'kegelabend-v5';
 const DATEIEN = [
   './',
   './index.html',
@@ -10,9 +11,10 @@ const DATEIEN = [
   './icon-192.png',
   './icon-512.png',
 ];
+const ZEITLIMIT_MS = 3000;
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(DATEIEN)));
+  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(DATEIEN.map((d) => new Request(d, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
@@ -24,10 +26,31 @@ self.addEventListener('activate', (e) => {
   );
 });
 
+function mitZeitlimit(versprechen, ms) {
+  return new Promise((ok, fehler) => {
+    const t = setTimeout(() => fehler(new Error('Zeitlimit')), ms);
+    versprechen.then((w) => { clearTimeout(t); ok(w); }, (f) => { clearTimeout(t); fehler(f); });
+  });
+}
+
 self.addEventListener('fetch', (e) => {
   const req = e.request;
   if (req.method !== 'GET' || new URL(req.url).origin !== self.location.origin) return;
-  e.respondWith(
-    caches.match(req, { ignoreSearch: true }).then((treffer) => treffer || fetch(req))
-  );
+  e.respondWith((async () => {
+    const netz = fetch(req, { cache: 'no-cache' }).then((antwort) => {
+      if (antwort.ok) {
+        const kopie = antwort.clone();
+        caches.open(CACHE).then((c) => c.put(req, kopie));
+      }
+      return antwort;
+    });
+    netz.catch(() => {});
+    try {
+      return await mitZeitlimit(netz, ZEITLIMIT_MS);
+    } catch (f) {
+      const gespeichert = await caches.match(req, { ignoreSearch: true })
+        || (req.mode === 'navigate' ? await caches.match('./index.html') : undefined);
+      return gespeichert || netz;
+    }
+  })());
 });

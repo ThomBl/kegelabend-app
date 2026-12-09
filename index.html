@@ -18,11 +18,8 @@
 
   <main id="inhalt"></main>
 
-  <!-- Aktionsleiste des laufenden Abends (über der Reiterleiste) -->
-  <div id="aktionsleiste" class="aktionsleiste" hidden>
-    <button class="knopf haupt" data-aktion="spiel-neu">🏁 Spiel eintragen</button>
-    <button class="knopf" data-aktion="teilnehmer-oeffnen">＋ Person</button>
-  </div>
+  <!-- Aktionsleiste des laufenden Abends (über der Reiterleiste), Inhalt setzt app.js -->
+  <div id="aktionsleiste" class="aktionsleiste" hidden></div>
 
   <nav class="reiter" aria-label="Bereiche">
     <button data-aktion="ansicht" data-ziel="abend"><span class="ico">🎳</span>Abend</button>
@@ -39,6 +36,11 @@
   <!-- Spielergebnis eintragen -->
   <dialog id="dlg-spiel" class="blatt">
     <div id="dlg-spiel-inhalt"></div>
+  </dialog>
+
+  <!-- Punkte erfassen -->
+  <dialog id="dlg-score" class="blatt voll">
+    <div id="dlg-score-inhalt"></div>
   </dialog>
 
   <div id="hinweis" class="hinweis" role="status" aria-live="polite" hidden></div>
