@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1f4d3a">
+  <meta name="description" content="Kegelabend erfassen und abrechnen">
+  <title>KCgmBh</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon-192.png" type="image/png">
+  <link rel="apple-touch-icon" href="icon-192.png">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="kopf">
+    <h1 id="vereinsname">KCgmBh</h1>
+    <nav class="reiter" aria-label="Bereiche">
+      <button data-aktion="ansicht" data-ziel="abend">🎳 Abend</button>
+      <button data-aktion="ansicht" data-ziel="abrechnung">💶 Abrechnung</button>
+      <button data-aktion="ansicht" data-ziel="statistik">📊 Statistik</button>
+      <button data-aktion="ansicht" data-ziel="einstellungen">⚙️ Einstellungen</button>
+    </nav>
+  </header>
+
+  <main id="inhalt"></main>
+
+  <!-- Buchen für eine Person -->
+  <dialog id="dlg-spieler" class="blatt">
+    <div id="dlg-spieler-inhalt"></div>
+  </dialog>
+
+  <!-- Spielergebnis eintragen -->
+  <dialog id="dlg-spiel" class="blatt">
+    <div id="dlg-spiel-inhalt"></div>
+  </dialog>
+
+  <div id="hinweis" class="hinweis" role="status" aria-live="polite" hidden></div>
+
+  <script src="app.js"></script>
+</body>
+</html>
