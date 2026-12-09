@@ -9,6 +9,9 @@
   --gruen: #1f4d3a;
   --gruen-hell: #2e6b52;
   --gold: #c9971c;
+  --akzent: var(--gold);         /* Rahmen, Markierungen; mit Vereinsfarbe deren Leuchtton */
+  --akzent-text: var(--gold);    /* Akzent als Schrift */
+  --auf-gruen: #fff;             /* Schrift auf --gruen */
   --rot: #b23a2e;
   --sieg: #2e7d4f;
   --radius: 14px;
@@ -52,10 +55,13 @@ h3 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
 .kopf {
   position: sticky; top: 0; z-index: 5;
   background: var(--gruen);
-  color: #fff;
+  color: var(--auf-gruen);
+  border-bottom: 3px solid var(--akzent);
   padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
 }
-.kopf h1 { margin: 0; font-size: 1.2rem; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.kopf { display: flex; align-items: center; gap: 10px; }
+.kopf-logo { width: 36px; height: 36px; border-radius: 8px; object-fit: cover; flex: none; }
+.kopf h1 { min-width: 0; margin: 0; font-size: 1.2rem; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .reiter {
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
   display: flex;
@@ -70,7 +76,7 @@ h3 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
   font-size: .72rem; border-top: 3px solid transparent;
 }
 .reiter .ico { font-size: 1.35rem; line-height: 1; }
-.reiter button.aktiv { color: var(--gruen-hell); border-top-color: var(--gold); font-weight: 700; }
+.reiter button.aktiv { color: var(--gruen-hell); border-top-color: var(--akzent); font-weight: 700; }
 
 main {
   padding: 16px; max-width: 1100px; margin: 0 auto;
@@ -103,7 +109,7 @@ body.mit-aktion main { padding-bottom: calc(var(--reiter-hoehe) + var(--aktion-h
   border-radius: 12px; border: 1px solid var(--linie);
   background: var(--flaeche-2);
 }
-.knopf.haupt { background: var(--gruen); border-color: var(--gruen); color: #fff; font-weight: 600; }
+.knopf.haupt { background: var(--gruen); border-color: var(--gruen); color: var(--auf-gruen); font-weight: 600; }
 .knopf.gefahr { color: var(--rot); }
 .knopf.breit { width: 100%; }
 .knopf:active { transform: scale(.98); }
@@ -127,7 +133,7 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
   min-height: 46px; padding: 8px 16px; border-radius: 999px;
   border: 1px solid var(--linie); background: var(--flaeche-2);
 }
-.chip.an { background: var(--gruen); border-color: var(--gruen); color: #fff; }
+.chip.an { background: var(--gruen); border-color: var(--gruen); color: var(--auf-gruen); }
 
 /* Kopfleiste des laufenden Abends */
 .abendkopf { margin-bottom: 10px; }
@@ -171,7 +177,7 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
 .direkt .symbol { font-size: 1.45rem; line-height: 1.1; }
 .direkt .anzahl { font-size: .95rem; font-weight: 700; }
 .direkt .anzahl.null { color: var(--text-leise); font-weight: 400; }
-.direkt:active { background: var(--gruen); color: #fff; transform: scale(.95); }
+.direkt:active { background: var(--gruen); color: var(--auf-gruen); transform: scale(.95); }
 .direkt.mehr { flex: 0 0 40px; font-size: 1.4rem; background: transparent; }
 .direkt.sieg { border-color: color-mix(in srgb, var(--sieg) 45%, var(--linie)); }
 .direkt.niederlage { border-color: color-mix(in srgb, var(--rot) 45%, var(--linie)); }
@@ -233,7 +239,7 @@ dialog.blatt::backdrop { background: rgba(0,0,0,.45); }
   min-height: 62px; padding: 10px 14px; text-align: left;
   border-radius: 12px; border: 1px solid var(--linie); background: var(--flaeche-2);
 }
-.ereignis .plus:active { background: var(--gruen); color: #fff; }
+.ereignis .plus:active { background: var(--gruen); color: var(--auf-gruen); }
 .ereignis .symbol { font-size: 1.6rem; width: 1.4em; text-align: center; }
 .ereignis .bez { flex: 1; font-weight: 600; }
 .ereignis .preis { font-size: .85rem; color: var(--text-leise); font-weight: 400; display: block; }
@@ -318,7 +324,7 @@ details.vorlage .bearb { margin: 6px 0 10px; }
 .stepper { display: flex; align-items: center; gap: 10px; }
 .stepper button { width: 48px; height: 46px; border-radius: 12px; border: 1px solid var(--linie); background: var(--flaeche-2); font-size: 1.3rem; }
 .stepper b { min-width: 1.6em; text-align: center; font-size: 1.2rem; }
-.segment button.an.g { background: var(--gruen); color: #fff; }
+.segment button.an.g { background: var(--gruen); color: var(--auf-gruen); }
 
 /* Punkte erfassen */
 dialog.blatt.voll { height: min(100dvh - 24px, 900px); }
@@ -332,7 +338,7 @@ dialog.blatt.voll { height: min(100dvh - 24px, 900px); }
   display: flex; align-items: center; justify-content: center;
   font-size: 1.6rem; font-weight: 800;
 }
-.wurf.jetzt { border-color: var(--gold); }
+.wurf.jetzt { border-color: var(--akzent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--akzent) 35%, transparent); }
 .wurf.breit { width: auto; min-width: 120px; padding: 0 16px; }
 .meldung { text-align: center; min-height: 1.4em; margin: 8px 0; color: var(--gruen-hell); font-weight: 600; font-size: .95rem; }
 .tastatur { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; }
@@ -344,12 +350,12 @@ dialog.blatt.voll { height: min(100dvh - 24px, 900px); }
   display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;
 }
 .taste small { font-size: .7rem; font-weight: 600; }
-.taste:active { background: var(--gruen); color: #fff; transform: scale(.97); }
-.taste.ok { background: var(--gruen); border-color: var(--gruen); color: #fff; }
+.taste:active { background: var(--gruen); color: var(--auf-gruen); transform: scale(.97); }
+.taste.ok { background: var(--gruen); border-color: var(--gruen); color: var(--auf-gruen); }
 .taste.ok:disabled { opacity: .4; }
 .taste.zurueck { font-size: 1.4rem; }
 table.punkte th:first-child, table.punkte td:first-child { position: static; }
-table.punkte tr.jetzt td { background: color-mix(in srgb, var(--gold) 18%, var(--flaeche)); font-weight: 700; }
+table.punkte tr.jetzt td { background: color-mix(in srgb, var(--akzent) 18%, var(--flaeche)); font-weight: 700; }
 .ergebniszeile .platz { width: 1.8em; color: var(--text-leise); font-weight: 700; }
 
 /* Text-Symbole wie das X der Pumpe kräftig darstellen */
@@ -358,9 +364,9 @@ table.punkte tr.jetzt td { background: color-mix(in srgb, var(--gold) 18%, var(-
 /* Sortieren per Gedrückthalten */
 .sortierbar .ereignis { transition: transform .15s ease; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .sortierbar .ereignis.gezogen { transition: none; position: relative; z-index: 2; }
-.sortierbar .ereignis.gezogen .plus { background: var(--gruen); color: #fff; box-shadow: 0 8px 24px rgba(0,0,0,.35); transform: scale(1.02); }
-.sortierbar .ereignis.oben .plus { border-color: color-mix(in srgb, var(--gold) 55%, var(--linie)); }
-.marke { color: var(--gold); font-weight: 700; }
+.sortierbar .ereignis.gezogen .plus { background: var(--gruen); color: var(--auf-gruen); box-shadow: 0 8px 24px rgba(0,0,0,.35); transform: scale(1.02); }
+.sortierbar .ereignis.oben .plus { border-color: color-mix(in srgb, var(--akzent) 55%, var(--linie)); }
+.marke { color: var(--akzent-text); font-weight: 700; }
 
 /* Spielauswahl als eine Reihe zum Wischen */
 .chips.wischreihe {
@@ -385,3 +391,15 @@ table.punkte tr.jetzt td { background: color-mix(in srgb, var(--gold) 18%, var(-
 
 /* Aktionsleiste mit drei Knöpfen */
 .aktionsleiste .knopf:not(.haupt) { flex: none; padding: 10px 14px; }
+
+/* Vereinslogo, Vereinskasse, Sitzreihenfolge */
+.logo-gross { display: block; width: 140px; height: 140px; object-fit: cover; border-radius: 24px; margin: 4px auto 16px; box-shadow: 0 4px 16px rgba(0,0,0,.2); }
+.logo-vorschau { width: 56px; height: 56px; border-radius: 10px; object-fit: cover; }
+.logo-zeile { align-items: center; }
+.farbfeld input[type="color"] { width: 72px; height: 46px; padding: 2px; border-radius: 10px; border: 1px solid var(--linie); background: var(--flaeche); }
+.kassenkarte { display: flex; justify-content: space-between; align-items: center; font-size: 1.1rem; }
+.kassenkarte b { font-size: 1.4rem; color: var(--gruen-hell); }
+.ereignis div.plus { cursor: grab; }
+.ereignis .griff { color: var(--text-leise); font-size: 1.3rem; }
+.kopf-knoepfe { display: flex; gap: 8px; flex: none; }
+.kopf-knoepfe .knopf { padding-left: 12px; padding-right: 12px; }

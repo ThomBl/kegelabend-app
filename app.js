@@ -2,9 +2,9 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '8';
+const APP_VERSION = '12';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 6;
+const SCHEMA = 7;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
@@ -38,6 +38,9 @@ function standardDaten() {
   return {
     schema: SCHEMA,
     verein: '',                // Vereinsname, wird in der App eingetragen
+    logo: '',                  // Vereinslogo als Daten-URL, nur auf dem Gerät
+    farbe: '',                 // Vereinsfarbe (#rrggbb), leer = Grundfarbe
+    kasse: { betrag: 0, datum: '' },   // Kassenstand (Cent) an einem Tag; spätere Abende kommen dazu
     mitglieder: [],            // {id, name, aktiv}
     ereignisse: [              // {id, name, symbol, preis (Cent), aktiv}
       { id: 'pumpe', name: 'Pumpe', symbol: 'X', preis: 20, aktiv: true },
@@ -84,6 +87,7 @@ function migrieren(d) {
     if (!d.ereignisse.some((e) => e.id === KLINGEL.id || e.name.toLowerCase() === 'klingel')) d.ereignisse.push({ ...KLINGEL });
     for (const a of d.abende) delete a.laufendesSpiel;
   }
+  // Schema 7: Logo, Vereinsfarbe, Kassenstand (Vorgaben oben ergänzt), Sitzreihenfolge je Abend (a.reihe, optional)
   d.schema = SCHEMA;
   return d;
 }
@@ -197,6 +201,8 @@ function benutzteEreignisse(abende) {
   return [...daten.ereignisse, SONDER].filter((e) => benutzt.has(e.id));
 }
 const kasse = (ausw) => [...ausw.values()].reduce((s, z) => s + z.betrag, 0);
+// Vereinskasse: eingetragener Stand plus alle Abende nach dessen Datum
+const kassenstand = () => daten.kasse.betrag + kasse(auswerten(daten.abende.filter((a) => !daten.kasse.datum || a.datum > daten.kasse.datum)));
 
 // ---------- Kurzer Hinweis ----------
 
@@ -210,11 +216,110 @@ function hinweis(text, knopf) {
   hinweisTimer = setTimeout(() => { h.hidden = true; }, knopf ? 6000 : 2500);
 }
 
+// ---------- Logo und Vereinsfarbe ----------
+
+const GRUNDFARBE = '#1f4d3a';
+
+// Farbe heller (anteil > 0) oder dunkler (anteil < 0) machen
+function farbeMischen(hex, anteil) {
+  const n = parseInt(hex.slice(1), 16);
+  const ziel = anteil > 0 ? 255 : 0;
+  const k = (v) => Math.round(v + (ziel - v) * Math.abs(anteil));
+  return '#' + [n >> 16, (n >> 8) & 255, n & 255].map((v) => k(v).toString(16).padStart(2, '0')).join('');
+}
+
+// Helligkeit 0..1, damit weiße Schrift auf der Vereinsfarbe lesbar bleibt
+const helligkeit = (hex) => { const n = parseInt(hex.slice(1), 16); return (0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255; };
+
+const dunkelModus = matchMedia('(prefers-color-scheme: dark)');
+dunkelModus.addEventListener?.('change', () => farbeAnwenden());
+
+// Leuchtende Fassung einer Farbe: hellster Kanal auf 225 (aus Logo-Grün wird Neongrün, nicht ganz grell)
+function leuchtfarbe(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const k = [n >> 16, (n >> 8) & 255, n & 255];
+  const f = 225 / Math.max(1, ...k);
+  return '#' + k.map((v) => Math.round(v * f).toString(16).padStart(2, '0')).join('');
+}
+
+// Vereinsfarbe als Grund- und Akzentfarbe; Schrift darauf schwarz oder weiß je nach Helligkeit
+function farbeAnwenden() {
+  const stil = document.documentElement.style;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  const namen = ['--gruen', '--gruen-hell', '--akzent', '--akzent-text', '--auf-gruen'];
+  if (!/^#[0-9a-f]{6}$/i.test(daten.farbe || '')) {
+    namen.forEach((n) => stil.removeProperty(n));
+    meta.content = GRUNDFARBE;
+    return;
+  }
+  const neon = leuchtfarbe(daten.farbe);
+  const dunkel = dunkelModus.matches;
+  // Im hellen Modus Schrift in kräftig dunkler Fassung, im dunklen Modus leuchtend
+  let schrift = neon;
+  if (!dunkel) for (let i = 0; i < 8 && helligkeit(schrift) > 0.4; i++) schrift = farbeMischen(schrift, -0.15);
+  stil.setProperty('--gruen', neon);
+  stil.setProperty('--auf-gruen', helligkeit(neon) > 0.5 ? '#111' : '#fff');
+  stil.setProperty('--gruen-hell', schrift);
+  stil.setProperty('--akzent', neon);
+  stil.setProperty('--akzent-text', schrift);
+  meta.content = neon;
+}
+
+// Logo verkleinern (max. 256 px), als Daten-URL speichern, Farbe aus dem Bild ableiten
+function logoEinlesen(datei) {
+  const url = URL.createObjectURL(datei);
+  const bild = new Image();
+  bild.onload = () => {
+    const mass = Math.min(1, 256 / Math.max(bild.width, bild.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(bild.width * mass);
+    c.height = Math.round(bild.height * mass);
+    const ctx = c.getContext('2d');
+    ctx.drawImage(bild, 0, 0, c.width, c.height);
+    URL.revokeObjectURL(url);
+    daten.logo = c.toDataURL('image/png');
+    if (daten.logo.length > 400000) daten.logo = c.toDataURL('image/jpeg', 0.85);
+    daten.farbe = bildFarbe(ctx, c.width, c.height) || daten.farbe;
+    speichern();
+    zeichnen();
+    hinweis('Logo übernommen');
+  };
+  bild.onerror = () => { URL.revokeObjectURL(url); alert('Dieses Bild kann nicht gelesen werden.'); };
+  bild.src = url;
+}
+
+// Kräftigste häufige Farbe des Bildes: bunte Pixel nach Farbton bündeln, größte Gruppe mitteln
+function bildFarbe(ctx, b, h) {
+  const px = ctx.getImageData(0, 0, b, h).data;
+  const gruppen = new Map();
+  for (let i = 0; i < px.length; i += 16) {
+    const [r, g, bl, al] = [px[i], px[i + 1], px[i + 2], px[i + 3]];
+    const max = Math.max(r, g, bl), min = Math.min(r, g, bl);
+    if (al < 128 || max < 50 || max - min < 40) continue;   // durchsichtig, dunkel oder grau
+    let ton = max === r ? (g - bl) / (max - min) : max === g ? 2 + (bl - r) / (max - min) : 4 + (r - g) / (max - min);
+    const k = Math.round(((ton * 60 + 360) % 360) / 30);
+    const gr = gruppen.get(k) || { n: 0, r: 0, g: 0, b: 0 };
+    gr.n++; gr.r += r; gr.g += g; gr.b += bl;
+    gruppen.set(k, gr);
+  }
+  const best = [...gruppen.values()].sort((x, y) => y.n - x.n)[0];
+  if (!best) return '';
+  return '#' + [best.r, best.g, best.b].map((v) => Math.round(v / best.n).toString(16).padStart(2, '0')).join('');
+}
+
 // ---------- Zeichnen ----------
 
 function zeichnen() {
   document.querySelectorAll('.reiter button').forEach((b) => b.classList.toggle('aktiv', b.dataset.ziel === ui.ansicht));
   $('#vereinsname').textContent = daten.verein || 'Kegelabend';
+  farbeAnwenden();
+  const logo = $('#vereinslogo');
+  logo.hidden = !daten.logo;
+  if (daten.logo && logo.getAttribute('src') !== daten.logo) logo.src = daten.logo;
+  // iPhone/iPad übernimmt beim „Zum Home-Bildschirm“ dieses Bild als Symbol; Android nimmt das Symbol aus dem Manifest
+  const touch = document.querySelector('link[rel="apple-touch-icon"]');
+  const touchZiel = daten.logo || 'icon-192.png';
+  if (touch.getAttribute('href') !== touchZiel) touch.setAttribute('href', touchZiel);
   document.title = daten.verein || 'Kegelabend';
   const ansichten = { abend: ansichtAbend, abrechnung: ansichtAbrechnung, statistik: ansichtStatistik, einstellungen: ansichtEinstellungen };
   $('#inhalt').innerHTML = ansichten[ui.ansicht]();
@@ -245,7 +350,13 @@ function abendStart() {
   const aktive = daten.mitglieder.filter((m) => m.aktiv).sort((x, y) => x.name.localeCompare(y.name, 'de'));
   if (!ui.startAuswahl) ui.startAuswahl = new Set(aktive.map((m) => m.id));
   const gewaehlt = aktive.filter((m) => ui.startAuswahl.has(m.id)).length;
+  const kassenKarte = daten.kasse.datum || daten.kasse.betrag ? `
+  <section class="karte kassenkarte">
+    <span>💰 Vereinskasse</span><b>${euro(kassenstand())}</b>
+  </section>` : '';
   return `
+  ${daten.logo ? `<img class="logo-gross" src="${daten.logo}" alt="">` : ''}
+  ${kassenKarte}
   <section class="karte">
     <h2>Neuer Kegelabend</h2>
     <label class="feld"><span>Datum</span>
@@ -269,7 +380,7 @@ function abendStart() {
 function laufenderAbend(a) {
   const ausw = auswerten([a]);
   const schnell = daten.ereignisse.filter((e) => e.aktiv).slice(0, SCHNELL_ANZAHL);
-  const zeilen = [...a.teilnehmer].sort(nachName).map((id) => {
+  const zeilen = sitzReihe(a).map((id) => {
     const z = ausw.get(id) || leereZeile();
     const direkt = (aktion, extra, symbol, n, text, klasse = '') => `
       <button class="direkt ${klasse}" data-aktion="${aktion}" data-id="${id}" ${extra} aria-label="${esc(text)} für ${esc(mitgliedName(id))}">
@@ -310,7 +421,7 @@ function laufenderAbend(a) {
   return `
   <div class="abendkopf">
     <div class="datum">${esc(datumLang(a.datum))}</div>
-    <div class="leise">${a.teilnehmer.length} dabei · ${((n) => `${n} ${n === 1 ? 'Spiel' : 'Spiele'} · `)(a.spiele.filter((x) => !x.einzeln).length)}Kasse ${euro(kasse(ausw))}</div>
+    <div class="leise">${a.teilnehmer.length} dabei · ${((n) => `${n} ${n === 1 ? 'Spiel' : 'Spiele'} · `)(a.spiele.filter((x) => !x.einzeln).length)}heute ${euro(kasse(ausw))}</div>
   </div>
   <div class="spielerliste">${zeilen}</div>
 
@@ -439,7 +550,7 @@ function spielZeichnen() {
       ${eigenesOffen ? `<input type="text" id="spiel-name" class="abstand-klein" list="spielnamen" value="${esc(eigenerName)}" placeholder="Name des Spiels eintippen" autocomplete="off">` : ''}
       <datalist id="spielnamen">${namen.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
       <p class="schritt">2. Wer hat gewonnen, wer verloren?</p>
-      ${[...a.teilnehmer].sort(nachName).map((id) => `
+      ${sitzReihe(a).map((id) => `
         <div class="ergebniszeile">
           <span class="name">${esc(mitgliedName(id))}</span>
           <div class="segment">${seg(id, 'g', '🏆')}${seg(id, 'v', '👎')}${seg(id, 'n', '–')}</div>
@@ -480,8 +591,12 @@ const WURF_TASTEN = {
 const tastenSymbol = (art) => ereignis(WURF_TASTEN[art].ereignis)?.symbol || WURF_TASTEN[art].symbol;
 const wurfSymbol = (w) => (w.art ? tastenSymbol(w.art) : w.p);
 
-// Wurfreihenfolge = Reihenfolge der Zeilen am Abend
-const wurfReihe = (a) => [...a.teilnehmer].sort(nachName);
+// Sitz- und Wurfreihenfolge des Abends: gespeicherte Reihenfolge, neue Teilnehmer hinten (alphabetisch)
+function sitzReihe(a) {
+  const gemerkt = (a.reihe || []).filter((id) => a.teilnehmer.includes(id));
+  return [...gemerkt, ...a.teilnehmer.filter((id) => !gemerkt.includes(id)).sort(nachName)];
+}
+const wurfReihe = sitzReihe;
 
 // Wer ist dran, der wievielte Wurf im Durchgang, Einzelwurf oder Summe
 function wurfStand(a) {
@@ -584,10 +699,31 @@ function wurfZeichnen() {
   const altePos = $('#dlg-score-inhalt .wischreihe')?.scrollLeft || 0;
   const gesamt = reihe.reduce((s, id) => s + holz(id), 0);
 
+  if (ui.reiheBearb) {
+    $('#dlg-score-inhalt').innerHTML = `
+      <div class="blatt-kopf">
+        <div><h2>↕ Reihenfolge</h2><div class="leise">So sitzt ihr bzw. so wird geworfen</div></div>
+        <button class="knopf haupt" data-aktion="reihe-fertig">✓ Fertig</button>
+      </div>
+      <div class="blatt-koerper">
+        <p class="leise"><b>Gedrückt halten und ziehen</b>, um eine Person zu verschieben. Die Zeilen am Abend stehen dann genauso.</p>
+        <div class="ereignisliste sortierbar" data-sortiert="reihe">
+          ${reihe.map((id, i) => `
+            <div class="ereignis" data-sort-id="${id}">
+              <div class="plus"><span class="symbol">${i + 1}</span><span class="bez">${esc(mitgliedName(id))}</span><span class="griff" aria-hidden="true">☰</span></div>
+            </div>`).join('')}
+        </div>
+      </div>`;
+    return;
+  }
+
   $('#dlg-score-inhalt').innerHTML = `
     <div class="blatt-kopf">
       <div><h2>🎯 Würfe</h2><div class="leise">Holz heute gesamt: ${gesamt}</div></div>
-      <button class="zu" data-aktion="wurf-zu" aria-label="Schließen">✕</button>
+      <div class="kopf-knoepfe">
+        <button class="knopf" data-aktion="reihe-bearb">↕ Reihenfolge</button>
+        <button class="knopf haupt" data-aktion="wurf-zu">✓ Fertig</button>
+      </div>
     </div>
     <div class="blatt-koerper">
       <div class="segment breit">
@@ -610,7 +746,7 @@ function wurfZeichnen() {
             <button data-aktion="wurf-anzahl" data-wert="-1" aria-label="weniger">−</button><b>${n}</b>
             <button data-aktion="wurf-anzahl" data-wert="1" aria-label="mehr">＋</button>
           </div></div>` : ''}
-      <p class="leise mitte">Wer dran ist, oben antippen. Die App springt ${proWurf ? `nach ${n} ${n === 1 ? 'Wurf' : 'Würfen'}` : 'nach jeder Summe'} zum Nächsten.</p>
+      <p class="leise mitte">Jeder Wurf ist sofort gespeichert. Wer dran ist, oben antippen; die App springt ${proWurf ? `nach ${n} ${n === 1 ? 'Wurf' : 'Würfen'}` : 'nach jeder Summe'} zum Nächsten in der Reihenfolge.</p>
     </div>`;
   chipSichtbar($('#dlg-score-inhalt .wischreihe'), altePos);
 }
@@ -778,6 +914,27 @@ function ansichtEinstellungen() {
   <section class="karte">
     <h2>Verein</h2>
     <label class="feld"><span>Name (erscheint oben und in der Abrechnung)</span><input type="text" value="${esc(daten.verein)}" placeholder="Name eures Vereins" data-aendern="verein"></label>
+    <h3>Logo und Farbe</h3>
+    <div class="zeile logo-zeile">
+      ${daten.logo ? `<img class="logo-vorschau" src="${daten.logo}" alt="Logo">` : ''}
+      <label class="knopf">🖼 ${daten.logo ? 'Anderes Logo' : 'Logo wählen'}
+        <input type="file" accept="image/*" data-aendern="logo" hidden>
+      </label>
+      ${daten.logo ? '<button class="klein" data-aktion="logo-weg" aria-label="Logo entfernen">🗑</button>' : ''}
+    </div>
+    <div class="zeile abstand-klein">
+      <label class="feld farbfeld"><span>Vereinsfarbe</span><input type="color" value="${esc(daten.farbe || GRUNDFARBE)}" data-aendern="farbe"></label>
+      ${daten.farbe ? '<button class="klein" data-aktion="farbe-weg">Grundfarbe</button>' : ''}
+    </div>
+    <p class="leise">Logo und Farbe bleiben nur auf diesem Gerät (und in der Sicherung). Beim Wählen eines Logos wird die Farbe daraus übernommen.</p>
+    <h3>Vereinskasse</h3>
+    <div class="zeile">
+      <label class="feld" style="flex:1"><span>Kassenstand in €</span>
+        <input type="text" inputmode="decimal" value="${preisText(daten.kasse.betrag)}" data-aendern="kasse-betrag"></label>
+      <label class="feld" style="flex:1"><span>Stand vom</span>
+        <input type="date" value="${esc(daten.kasse.datum)}" data-aendern="kasse-datum"></label>
+    </div>
+    <p class="leise">Alle Abende nach diesem Tag werden dazugerechnet. Jetzt in der Kasse: <b>${euro(kassenstand())}</b>. Nach Ausgaben einfach Stand und Datum neu eintragen.</p>
   </section>
 
   <section class="karte">
@@ -1029,6 +1186,10 @@ const aktionen = {
     $('#dlg-score').showModal();
   },
   'wurf-zu'() { $('#dlg-score').close(); },
+  'logo-weg'() { daten.logo = ''; speichern(); zeichnen(); },
+  'farbe-weg'() { daten.farbe = ''; speichern(); zeichnen(); },
+  'reihe-bearb'() { ui.reiheBearb = true; wurfZeichnen(); },
+  'reihe-fertig'() { ui.reiheBearb = false; wurfZeichnen(); },
   'wurf-person'(el) {
     const st = wurfStand(aktuellerAbend());
     st.id = el.dataset.id;
@@ -1355,6 +1516,19 @@ const aenderungen = {
   'ereignis-symbol'(el) { const e = ereignis(el.dataset.id); if (e) { e.symbol = el.value.trim() || '•'; speichern(); zeichnen(); } },
   'ereignis-name'(el) { const e = ereignis(el.dataset.id); if (e) { e.name = el.value.trim() || e.name; speichern(); zeichnen(); } },
   'ereignis-preis'(el) { const e = ereignis(el.dataset.id); if (e) { e.preis = parseEuro(el.value); speichern(); zeichnen(); } },
+  'kasse-betrag'(el) {
+    daten.kasse.betrag = parseEuro(el.value);
+    if (!daten.kasse.datum) daten.kasse.datum = heute();
+    speichern();
+    zeichnen();
+  },
+  'kasse-datum'(el) { daten.kasse.datum = el.value; speichern(); zeichnen(); },
+  farbe(el) { daten.farbe = el.value; speichern(); zeichnen(); },
+  logo(el) {
+    const datei = el.files?.[0];
+    el.value = '';
+    if (datei) logoEinlesen(datei);
+  },
   kranzpunkte(el) { daten.kranzPunkte = Math.max(0, parseInt(el.value, 10) || 0); speichern(); zeichnen(); },
   spielpreis(el) { daten.spielPreise[el.dataset.art] = parseEuro(el.value); speichern(); zeichnen(); },
   import(el) {
@@ -1468,9 +1642,15 @@ function zugEnde(uebernehmen) {
     const ids = z.elemente.map((el) => el.dataset.sortId);
     const [weg] = ids.splice(z.index, 1);
     ids.splice(z.ziel, 0, weg);
-    // Neue Reihenfolge der sichtbaren (aktiven) Ereignisse, ausgeschaltete hinten anhängen
-    const neu = ids.map((id) => ereignis(id)).filter(Boolean);
-    daten.ereignisse = [...neu, ...daten.ereignisse.filter((e) => !ids.includes(e.id))];
+    if (z.zeile.parentElement.dataset.sortiert === 'reihe') {
+      // Sitzreihenfolge des Abends
+      const a = aktuellerAbend();
+      if (a) a.reihe = ids;
+    } else {
+      // Neue Reihenfolge der sichtbaren (aktiven) Ereignisse, ausgeschaltete hinten anhängen
+      const neu = ids.map((id) => ereignis(id)).filter(Boolean);
+      daten.ereignisse = [...neu, ...daten.ereignisse.filter((e) => !ids.includes(e.id))];
+    }
     speichern();
     zeichnen();
   }
@@ -1483,7 +1663,7 @@ for (const dlg of document.querySelectorAll('dialog')) {
 }
 $('#dlg-spieler').addEventListener('close', () => { ui.blatt = null; });
 $('#dlg-spiel').addEventListener('close', () => { ui.spiel = null; });
-$('#dlg-score').addEventListener('close', () => { ui.wurfZahl = ''; zeichnen(); });
+$('#dlg-score').addEventListener('close', () => { ui.wurfZahl = ''; ui.reiheBearb = false; zeichnen(); });
 document.addEventListener('visibilitychange', bildschirmWachHalten);
 
 // Offline-Fähigkeit und Updates
