@@ -2,9 +2,9 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '7';
+const APP_VERSION = '8';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 5;
+const SCHEMA = 6;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
@@ -31,6 +31,9 @@ const STANDARD_VORLAGEN = [
 // Sonderstrafe: freier Grund und Betrag, wird wie ein Ereignis gezählt
 const SONDER = { id: 'sonder', name: 'Sonderstrafe', symbol: '✍️', preis: 0, aktiv: false };
 
+// Seit Schema 6 in der Grundausstattung
+const KLINGEL = { id: 'klingel', name: 'Klingel', symbol: '🔔', preis: 0, aktiv: true };
+
 function standardDaten() {
   return {
     schema: SCHEMA,
@@ -41,10 +44,12 @@ function standardDaten() {
       { id: 'neuner', name: 'Alle Neune', symbol: '🎳', preis: 0, aktiv: true },
       { id: 'kranz', name: 'Kranz', symbol: '👑', preis: 0, aktiv: true },
       ...NEUE_EREIGNISSE,
+      KLINGEL,
     ],
     spielPreise: { gewonnen: 0, verloren: 50 },   // Cent pro Spiel
     spielVorlagen: STANDARD_VORLAGEN.map((v) => ({ ...v })),   // {name, wuerfe, runden, zaehlart, eingabe, wertung}
-    kranzPunkte: 15,           // Punkte für einen Kranz beim Punkte-Erfassen
+    kranzPunkte: 15,           // Holz für einen Kranz beim Würfe-Erfassen
+    wuerfeProDurchgang: 3,     // nach so vielen Einzelwürfen ist der Nächste dran
     scoreAutoBuchen: true,     // beim Punkte-Erfassen: eine 9 bucht automatisch Alle Neune
     abende: [],                // {id, datum, erstellt, teilnehmer[], buchungen[], spiele[], abgeschlossen}
     aktuellerAbend: null,
@@ -73,6 +78,11 @@ function migrieren(d) {
   if ((d.schema || 1) < 5) {
     const pumpe = d.ereignisse.find((e) => e.id === 'pumpe');
     if (pumpe && pumpe.symbol === '💨') pumpe.symbol = 'X';
+  }
+  // Schema 6: Klingel ergänzen; Punkte pro Spiel abgelöst durch Würfe des Abends
+  if ((d.schema || 1) < 6) {
+    if (!d.ereignisse.some((e) => e.id === KLINGEL.id || e.name.toLowerCase() === 'klingel')) d.ereignisse.push({ ...KLINGEL });
+    for (const a of d.abende) delete a.laufendesSpiel;
   }
   d.schema = SCHEMA;
   return d;
@@ -153,7 +163,7 @@ function vibrieren() {
 function auswerten(abende) {
   const r = new Map();
   const zeile = (id) => {
-    if (!r.has(id)) r.set(id, { ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set() });
+    if (!r.has(id)) r.set(id, leereZeile());
     return r.get(id);
   };
   for (const a of abende) {
@@ -163,6 +173,12 @@ function auswerten(abende) {
       z.ereignisse[b.ereignis] = (z.ereignisse[b.ereignis] || 0) + 1;
       z.betrag += b.preis;
     }
+    for (const w of a.wuerfe || []) {
+      const z = zeile(w.mitglied);
+      z.holz += w.p;
+      z.holzAbende.add(a.id);
+      if (!w.summe) { z.wurfAnzahl++; z.holzEinzeln += w.p; }
+    }
     for (const s of a.spiele) {
       for (const id of s.gewonnen) { const z = zeile(id); z.gewonnen++; z.betrag += s.preisGewonnen; }
       for (const id of s.verloren) { const z = zeile(id); z.verloren++; z.betrag += s.preisVerloren; }
@@ -170,7 +186,10 @@ function auswerten(abende) {
   }
   return r;
 }
-const leereZeile = () => ({ ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set() });
+const leereZeile = () => ({
+  ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set(),
+  holz: 0, wurfAnzahl: 0, holzEinzeln: 0, holzAbende: new Set(),
+});
 
 // Ereignisse, die in den Abenden vorkommen, in der eingestellten Reihenfolge.
 function benutzteEreignisse(abende) {
@@ -203,15 +222,15 @@ function zeichnen() {
   const leiste = ui.ansicht === 'abend' && !!laufend;
   $('#aktionsleiste').hidden = !leiste;
   if (leiste) {
-    $('#aktionsleiste').innerHTML = laufend.laufendesSpiel
-      ? `<button class="knopf haupt" data-aktion="score-oeffnen">🎯 ${esc(laufend.laufendesSpiel.name)} fortsetzen</button>`
-      : `<button class="knopf haupt" data-aktion="spiel-neu">🏁 Spiel eintragen</button>
-         <button class="knopf" data-aktion="teilnehmer-oeffnen">＋ Person</button>`;
+    $('#aktionsleiste').innerHTML = `
+      <button class="knopf haupt" data-aktion="wurf-oeffnen">🎯 Würfe</button>
+      <button class="knopf" data-aktion="spiel-neu">🏁 Spiel</button>
+      <button class="knopf" data-aktion="teilnehmer-oeffnen" aria-label="Person dazunehmen">＋</button>`;
   }
   document.body.classList.toggle('mit-aktion', leiste);
   if (ui.blatt) blattZeichnen();
   if (ui.spiel) spielZeichnen();
-  if ($('#dlg-score').open) scoreZeichnen();
+  if ($('#dlg-score').open) wurfZeichnen();
   bildschirmWachHalten();
 }
 
@@ -261,17 +280,16 @@ function laufenderAbend(a) {
       <div class="spielerzeile">
         <button class="wer" data-aktion="spieler-oeffnen" data-id="${id}">
           <span class="name">${esc(mitgliedName(id))}</span>
-          <span class="betrag">${euro(z.betrag)}</span>
+          <span class="werte"><span class="holz">🎯 ${z.holz}</span><span class="betrag">${euro(z.betrag)}</span></span>
         </button>
         <div class="knopfreihe">
           ${schnell.map((e) => direkt('schnell-buchen', `data-ereignis="${e.id}"`, esc(e.symbol), z.ereignisse[e.id], e.name)).join('')}
           ${direkt('schnell-spiel', 'data-art="g"', '🏆', z.gewonnen, 'Spiel gewonnen', 'sieg')}
-          ${direkt('schnell-spiel', 'data-art="v"', '❌', z.verloren, 'Spiel verloren', 'niederlage')}
+          ${direkt('schnell-spiel', 'data-art="v"', '👎', z.verloren, 'Spiel verloren', 'niederlage')}
           <button class="direkt mehr" data-aktion="spieler-oeffnen" data-id="${id}" aria-label="Alles für ${esc(mitgliedName(id))}">⋯</button>
         </div>
       </div>`;
   }).join('');
-  const legende = [...schnell.map((e) => `${esc(e.symbol)} ${esc(e.name)}`), '🏆 gewonnen', '❌ verloren'].join(' · ');
 
   const eintraege = [
     ...a.buchungen.map((b) => {
@@ -281,10 +299,10 @@ function laufenderAbend(a) {
     }),
     ...a.spiele.map((s) => (s.einzeln ? {
       typ: 'spiel', id: s.id, zeit: s.zeit,
-      text: s.gewonnen.length ? `🏆 <b>${esc(mitgliedName(s.gewonnen[0]))}</b>: Spiel gewonnen` : `❌ <b>${esc(mitgliedName(s.verloren[0]))}</b>: Spiel verloren`,
+      text: s.gewonnen.length ? `🏆 <b>${esc(mitgliedName(s.gewonnen[0]))}</b>: Spiel gewonnen` : `👎 <b>${esc(mitgliedName(s.verloren[0]))}</b>: Spiel verloren`,
     } : {
       typ: 'spiel', id: s.id, zeit: s.zeit,
-      text: `${s.punkte ? '🎯' : '🏁'} <b>${esc(s.name || 'Spiel')}</b> – 🏆 ${esc(s.gewonnen.map((id) => mitPunkten(s, id)).join(', ') || '–')} · ❌ ${esc(s.verloren.map((id) => mitPunkten(s, id)).join(', ') || '–')}`,
+      text: `${s.punkte ? '🎯' : '🏁'} <b>${esc(s.name || 'Spiel')}</b> – 🏆 ${esc(s.gewonnen.map((id) => mitPunkten(s, id)).join(', ') || '–')} · 👎 ${esc(s.verloren.map((id) => mitPunkten(s, id)).join(', ') || '–')}`,
     })),
   ].sort((x, y) => y.zeit - x.zeit);
   const sichtbar = ui.verlaufAlle ? eintraege : eintraege.slice(0, 12);
@@ -294,7 +312,6 @@ function laufenderAbend(a) {
     <div class="datum">${esc(datumLang(a.datum))}</div>
     <div class="leise">${a.teilnehmer.length} dabei · ${((n) => `${n} ${n === 1 ? 'Spiel' : 'Spiele'} · `)(a.spiele.filter((x) => !x.einzeln).length)}Kasse ${euro(kasse(ausw))}</div>
   </div>
-  <p class="leise">${legende ? `Knopf antippen = eins dazu (${legende}). ` : ''}Name oder ⋯ antippen = alles andere.</p>
   <div class="spielerliste">${zeilen}</div>
 
   <section class="karte abstand">
@@ -341,7 +358,8 @@ function blattZeichnen() {
   const id = ui.blatt.id;
   const z = auswerten([a]).get(id) || leereZeile();
   const evs = daten.ereignisse.filter((e) => e.aktiv);
-  const hatEintraege = z.betrag || z.gewonnen || z.verloren || Object.keys(z.ereignisse).length;
+  const hatEintraege = z.betrag || z.gewonnen || z.verloren || z.holz || Object.keys(z.ereignisse).length;
+  const vorschlaege = sonderVorschlaege();
   ziel.innerHTML = `
     <div class="blatt-kopf">
       <div><h2>${esc(mitgliedName(id))}</h2><div class="leise">bisher ${euro(z.betrag)}</div></div>
@@ -362,7 +380,7 @@ function blattZeichnen() {
       </div>
       ${evs.length ? '' : '<p class="leer">Keine Ereignisse aktiv. Lege welche unter Einstellungen an.</p>'}
       <div class="ereignisliste abstand">
-        ${[['g', '🏆', 'Spiel gewonnen', daten.spielPreise.gewonnen, z.gewonnen], ['v', '❌', 'Spiel verloren', daten.spielPreise.verloren, z.verloren]].map(([art, sym, text, preis, n]) => `
+        ${[['g', '🏆', 'Spiel gewonnen', daten.spielPreise.gewonnen, z.gewonnen], ['v', '👎', 'Spiel verloren', daten.spielPreise.verloren, z.verloren]].map(([art, sym, text, preis, n]) => `
           <div class="ereignis">
             <button class="plus" data-aktion="blatt-spiel" data-art="${art}">
               <span class="symbol">${sym}</span>
@@ -374,8 +392,8 @@ function blattZeichnen() {
       </div>
       <div class="sonder abstand">
         <p class="schritt">✍️ Sonderstrafe</p>
-        <input type="text" id="sonder-grund" list="sondergruende" placeholder="Wofür? z. B. Handy am Tisch" autocomplete="off">
-        <datalist id="sondergruende">${sonderGruende().map((g) => `<option value="${esc(g)}">`).join('')}</datalist>
+        ${vorschlaege.length ? `<div class="chips wischreihe">${vorschlaege.map((v) => `<button class="chip" data-aktion="sonder-vorschlag" data-grund="${esc(v.grund)}" data-preis="${v.preis}">${esc(v.grund)} · ${euro(v.preis)}</button>`).join('')}</div>` : ''}
+        <input type="text" id="sonder-grund" class="abstand-klein" placeholder="Wofür? z. B. Handy am Tisch" autocomplete="off">
         <div class="zeile abstand-klein">
           <input type="text" id="sonder-betrag" inputmode="decimal" placeholder="Betrag in €" autocomplete="off" style="flex:1">
           <button class="knopf haupt" data-aktion="sonder-buchen">Buchen</button>
@@ -420,21 +438,19 @@ function spielZeichnen() {
       </div>
       ${eigenesOffen ? `<input type="text" id="spiel-name" class="abstand-klein" list="spielnamen" value="${esc(eigenerName)}" placeholder="Name des Spiels eintippen" autocomplete="off">` : ''}
       <datalist id="spielnamen">${namen.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-      <button class="knopf haupt breit abstand" data-aktion="score-setup">🎯 Punkte erfassen</button>
-      <p class="leise mitte">oder ohne Punkte direkt das Ergebnis eintragen:</p>
       <p class="schritt">2. Wer hat gewonnen, wer verloren?</p>
       ${[...a.teilnehmer].sort(nachName).map((id) => `
         <div class="ergebniszeile">
           <span class="name">${esc(mitgliedName(id))}</span>
-          <div class="segment">${seg(id, 'g', '🏆')}${seg(id, 'v', '❌')}${seg(id, 'n', '–')}</div>
+          <div class="segment">${seg(id, 'g', '🏆')}${seg(id, 'v', '👎')}${seg(id, 'n', '–')}</div>
         </div>`).join('')}
       <div class="zeile abstand">
-        <button class="knopf" data-aktion="spiel-rest" data-wert="v">Rest ❌ verloren</button>
+        <button class="knopf" data-aktion="spiel-rest" data-wert="v">Rest 👎 verloren</button>
         <button class="knopf" data-aktion="spiel-rest" data-wert="g">Rest 🏆 gewonnen</button>
       </div>
       <p class="leise">Gewonnen ${euro(p.gewonnen)}, verloren ${euro(p.verloren)} pro Spiel. „–“ = hat nicht mitgespielt.</p>
       <button class="knopf haupt breit" data-aktion="spiel-speichern" ${zaehl.g + zaehl.v ? '' : 'disabled'}>
-        Speichern (🏆 ${zaehl.g} · ❌ ${zaehl.v})
+        Speichern (🏆 ${zaehl.g} · 👎 ${zaehl.v})
       </button>
     </div>`;
   // Wischreihe nicht springen lassen, gewähltes Spiel aber immer ins Bild holen
@@ -450,77 +466,9 @@ function spielZeichnen() {
   }
 }
 
-// ----- Sonderstrafen -----
-
-// Bisher benutzte Gründe als Vorschläge, häufigste zuerst
-function sonderGruende() {
-  const zaehl = new Map();
-  for (const a of daten.abende) for (const b of a.buchungen) {
-    if (b.ereignis === SONDER.id && b.grund) zaehl.set(b.grund, (zaehl.get(b.grund) || 0) + 1);
-  }
-  return [...zaehl.entries()].sort((x, y) => y[1] - x[1]).map(([g]) => g);
-}
-
-// ----- Punkte erfassen -----
+// ----- Würfe des Abends (Holz) -----
 
 const mitPunkten = (s, id) => (s.punkte ? `${mitgliedName(id)} (${s.punkte[id] ?? 0})` : mitgliedName(id));
-
-function regelText(c) {
-  return `${c.wuerfe} ${c.wuerfe === 1 ? 'Wurf' : 'Würfe'} · ${c.runden} ${c.runden === 1 ? 'Runde' : 'Runden'} · `
-    + `${c.eingabe === 'runde' ? 'Summe je Runde' : c.zaehlart === 'hausnummer' ? 'Hausnummer' : 'Kegel zählen'} · `
-    + `${c.wertung === 'niedrig' ? 'wenigste' : 'meiste'} Punkte gewinnt`;
-}
-
-function regelAendern(c, feld, wert) {
-  if (feld === 'wuerfe') c.wuerfe = Math.min(9, Math.max(1, c.wuerfe + +wert));
-  else if (feld === 'runden') c.runden = Math.min(20, Math.max(1, c.runden + +wert));
-  else if (['zaehlart', 'eingabe', 'wertung'].includes(feld)) c[feld] = wert;
-}
-
-// Bedienelemente für die Regeln; attr verdrahtet sie (Einstellungen oder Spielvorbereitung)
-function regelFelder(c, attr) {
-  const stufe = (feld, text, n) => `
-    <div class="regel"><span>${text}</span>
-      <div class="stepper">
-        <button ${attr} data-feld="${feld}" data-wert="-1" aria-label="weniger">−</button>
-        <b>${n}</b>
-        <button ${attr} data-feld="${feld}" data-wert="1" aria-label="mehr">＋</button>
-      </div></div>`;
-  const wahl = (feld, text, optionen) => `
-    <div class="regel"><span>${text}</span>
-      <div class="segment">${optionen.map(([w, t]) => `<button class="${c[feld] === w ? 'an g' : ''}" ${attr} data-feld="${feld}" data-wert="${w}">${t}</button>`).join('')}</div></div>`;
-  return `<div class="regeln">
-    ${stufe('wuerfe', 'Würfe pro Runde', c.wuerfe)}
-    ${stufe('runden', 'Runden', c.runden)}
-    ${wahl('eingabe', 'Aufschreiben', [['wurf', 'jeden Wurf'], ['runde', 'Summe je Runde']])}
-    ${c.eingabe === 'wurf' ? wahl('zaehlart', 'Zählen', [['summe', 'Kegel'], ['hausnummer', 'Hausnummer']]) : ''}
-    ${wahl('wertung', 'Gewinner', [['hoch', 'meiste'], ['niedrig', 'wenigste']])}
-  </div>`;
-}
-
-const scoreNoetig = (sp) => (sp.cfg.eingabe === 'wurf' ? sp.cfg.wuerfe : 1);
-
-// Wer ist dran? Jeder wirft seine Würfe einer Runde hintereinander, dann der Nächste.
-function scorePosition(sp) {
-  const n = scoreNoetig(sp);
-  for (let r = 0; r < sp.cfg.runden; r++) {
-    for (const id of sp.spieler) {
-      const w = (sp.wuerfe[id][r] || []).length;
-      if (w < n) return { r, id, w };
-    }
-  }
-  return null;
-}
-
-function rundenPunkte(sp, wuerfe) {
-  if (!wuerfe || !wuerfe.length) return 0;
-  if (sp.cfg.eingabe === 'wurf' && sp.cfg.zaehlart === 'hausnummer') {
-    // Würfe bilden die Ziffern: 7, 2, 3 → 723 (Kranz zählt als 8)
-    return wuerfe.reduce((n, t) => n * 10 + (t.k ? 8 : Math.min(t.p, 9)), 0);
-  }
-  return wuerfe.reduce((s, t) => s + t.p, 0);
-}
-const gesamtPunkte = (sp, id) => sp.wuerfe[id].reduce((s, w) => s + rundenPunkte(sp, w), 0);
 
 // Sondertasten im Zahlenfeld: Punkte und das Ereignis, das sie immer buchen
 const WURF_TASTEN = {
@@ -530,148 +478,156 @@ const WURF_TASTEN = {
 };
 // Zeichen einer Sondertaste: das in den Einstellungen gesetzte Symbol des Ereignisses
 const tastenSymbol = (art) => ereignis(WURF_TASTEN[art].ereignis)?.symbol || WURF_TASTEN[art].symbol;
-const wurfSymbol = (t) => (t.k ? tastenSymbol('kranz') : t.art ? tastenSymbol(t.art) : t.p);
+const wurfSymbol = (w) => (w.art ? tastenSymbol(w.art) : w.p);
 
-// art: null (Zahl), 'kranz', 'pumpe' oder 'durchlaeufer'
-function wurfEintragen(p, art) {
+// Wurfreihenfolge = Reihenfolge der Zeilen am Abend
+const wurfReihe = (a) => [...a.teilnehmer].sort(nachName);
+
+// Wer ist dran, der wievielte Wurf im Durchgang, Einzelwurf oder Summe
+function wurfStand(a) {
+  a.wuerfe ||= [];
+  if (!a.wurfStand || !a.teilnehmer.includes(a.wurfStand.id)) {
+    a.wurfStand = { id: wurfReihe(a)[0], n: 0, modus: a.wurfStand?.modus || 'wurf' };
+  }
+  return a.wurfStand;
+}
+
+function naechsterWerfer(a) {
+  const reihe = wurfReihe(a);
+  const st = a.wurfStand;
+  st.id = reihe[(reihe.indexOf(st.id) + 1) % reihe.length];
+  st.n = 0;
+}
+
+// art: null (Zahl), 'kranz', 'pumpe' oder 'durchlaeufer'; summe = Zwischensumme statt Einzelwurf
+function wurfEintragen(p, art, summe = false) {
   const a = aktuellerAbend();
-  const sp = a?.laufendesSpiel;
-  const pos = sp && scorePosition(sp);
-  if (!pos) return;
-  const t = { p };
-  if (art === 'kranz') t.k = true;
-  else if (art) t.art = art;
-  sp.meldung = '';
-  if (sp.cfg.eingabe === 'wurf') {
+  if (!a) return;
+  const st = wurfStand(a);
+  const w = { id: neueId(), zeit: Date.now(), mitglied: st.id, p, n: st.n };
+  if (summe) w.summe = true;
+  if (art) w.art = art;
+  ui.wurfMeldung = '';
+  if (!summe) {
     // Sondertasten buchen immer; eine 9 bucht Alle Neune nur, wenn eingeschaltet. Eine 0 bucht nichts.
     const eid = art ? WURF_TASTEN[art].ereignis : p === 9 && daten.scoreAutoBuchen ? 'neuner' : null;
     const e = eid && ereignis(eid);
     if (e && e.aktiv) {
-      const b = { id: neueId(), zeit: Date.now(), mitglied: pos.id, ereignis: e.id, preis: e.preis };
+      const b = { id: neueId(), zeit: Date.now(), mitglied: st.id, ereignis: e.id, preis: e.preis };
       a.buchungen.push(b);
-      t.b = b.id;
-      sp.meldung = `${e.symbol} ${e.name} für ${mitgliedName(pos.id)} gebucht`;
+      w.b = b.id;
+      ui.wurfMeldung = `${e.symbol} ${e.name} für ${mitgliedName(st.id)} gebucht`;
     }
   }
-  (sp.wuerfe[pos.id][pos.r] ||= []).push(t);
-  sp.log.push({ id: pos.id, r: pos.r });
-  if (!scorePosition(sp)) scoreAuswerten(sp);
+  a.wuerfe.push(w);
+  if (summe) naechsterWerfer(a);
+  else if (++st.n >= daten.wuerfeProDurchgang) naechsterWerfer(a);
   speichern();
   vibrieren();
   zeichnen();
-  scoreZeichnen();
+  wurfZeichnen();
 }
 
-// Spiel fertig: Bester bekommt 🏆, Schlechtester ❌ (bei Gleichstand alle), lässt sich danach ändern.
-function scoreAuswerten(sp) {
-  sp.auswertung = true;
-  const punkte = sp.spieler.map((id) => gesamtPunkte(sp, id));
-  const hoch = sp.cfg.wertung !== 'niedrig';
-  const best = hoch ? Math.max(...punkte) : Math.min(...punkte);
-  const schlecht = hoch ? Math.min(...punkte) : Math.max(...punkte);
-  sp.erg = {};
-  sp.spieler.forEach((id, i) => {
-    sp.erg[id] = best === schlecht ? 'n' : punkte[i] === best ? 'g' : punkte[i] === schlecht ? 'v' : 'n';
-  });
+function wurfZurueck() {
+  const a = aktuellerAbend();
+  if (!a) return;
+  if (ui.wurfZahl) { ui.wurfZahl = ui.wurfZahl.slice(0, -1); wurfZeichnen(); return; }
+  const w = a.wuerfe?.pop();
+  if (!w) return;
+  if (w.b) a.buchungen = a.buchungen.filter((b) => b.id !== w.b);
+  const st = wurfStand(a);
+  st.id = w.mitglied;
+  st.n = w.n || 0;
+  ui.wurfMeldung = `${w.summe ? 'Summe' : 'Wurf'} ${w.art ? WURF_TASTEN[w.art].text : w.p} von ${mitgliedName(w.mitglied)} gelöscht`;
+  speichern();
+  zeichnen();
+  wurfZeichnen();
 }
 
-function scoreZeichnen() {
+// Gewählten Knopf einer Wischreihe ins Bild holen, ohne die Reihe sonst springen zu lassen
+function chipSichtbar(reiheEl, altePos) {
+  if (!reiheEl) return;
+  reiheEl.scrollLeft = altePos;
+  const an = reiheEl.querySelector('.chip.an');
+  if (!an) return;
+  const l = an.offsetLeft - reiheEl.offsetLeft, r = l + an.offsetWidth;
+  if (l < reiheEl.scrollLeft + 16) reiheEl.scrollLeft = l - 16;
+  else if (r > reiheEl.scrollLeft + reiheEl.clientWidth - 16) reiheEl.scrollLeft = r - reiheEl.clientWidth + 16;
+}
+
+function wurfZeichnen() {
   const a = aktuellerAbend();
   const dlg = $('#dlg-score');
-  if (!a || (!a.laufendesSpiel && !ui.scoreSetup)) { if (dlg.open) dlg.close(); return; }
-  const ziel = $('#dlg-score-inhalt');
-  if (!a.laufendesSpiel) { ziel.innerHTML = scoreSetupHtml(a, ui.scoreSetup); return; }
-  const sp = a.laufendesSpiel;
-  const pos = scorePosition(sp);
-  ziel.innerHTML = pos && !sp.auswertung ? scoreEingabeHtml(sp, pos) : scoreAuswertungHtml(sp);
-}
-
-function scoreSetupHtml(a, st) {
-  return `
-    <div class="blatt-kopf"><h2>🎯 ${esc(st.name)}</h2><button class="zu" data-aktion="score-zu" aria-label="Schließen">✕</button></div>
-    <div class="blatt-koerper">
-      <p class="schritt">1. Wer spielt mit?</p>
-      <div class="chips">
-        ${[...a.teilnehmer].sort(nachName).map((id) => `<button class="chip ${st.spieler.has(id) ? 'an' : ''}" data-aktion="score-setup-spieler" data-id="${id}">${esc(mitgliedName(id))}</button>`).join('')}
-      </div>
-      <p class="schritt abstand">2. Regeln</p>
-      ${regelFelder(st.cfg, 'data-aktion="score-regel"')}
-      <button class="knopf haupt breit abstand" data-aktion="score-start" ${st.spieler.size ? '' : 'disabled'}>Los geht's (${st.spieler.size} ${st.spieler.size === 1 ? 'Person' : 'Personen'})</button>
-    </div>`;
-}
-
-function scoreEingabeHtml(sp, pos) {
-  const n = scoreNoetig(sp);
-  const proWurf = sp.cfg.eingabe === 'wurf';
-  const aktuell = sp.wuerfe[pos.id][pos.r] || [];
+  if (!a) { if (dlg.open) dlg.close(); return; }
+  const st = wurfStand(a);
+  const proWurf = st.modus === 'wurf';
+  const ausw = auswerten([a]);
+  const holz = (id) => (ausw.get(id) || leereZeile()).holz;
+  const n = daten.wuerfeProDurchgang;
+  const aktuell = st.n ? a.wuerfe.filter((w) => w.mitglied === st.id && !w.summe).slice(-st.n) : [];
   const kaestchen = proWurf
-    ? Array.from({ length: n }, (_, i) => `<span class="wurf ${i === pos.w ? 'jetzt' : ''}">${aktuell[i] ? wurfSymbol(aktuell[i]) : ''}</span>`).join('')
-    : `<span class="wurf jetzt breit">${esc(ui.scoreZahl || '0')}</span>`;
-  const taste = (w) => `<button class="taste" data-aktion="score-zahl" data-wert="${w}">${w}</button>`;
+    ? Array.from({ length: n }, (_, i) => `<span class="wurf ${i === st.n ? 'jetzt' : ''}">${aktuell[i] ? esc(wurfSymbol(aktuell[i])) : ''}</span>`).join('')
+    : `<span class="wurf jetzt breit">${esc(ui.wurfZahl || '0')}</span>`;
+  const taste = (w) => `<button class="taste" data-aktion="wurf-zahl" data-wert="${w}">${w}</button>`;
   const tasten = proWurf
     ? `${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(taste).join('')}
-       <button class="taste kranz" data-aktion="score-kranz">${esc(tastenSymbol('kranz'))}<small>Kranz</small></button>
+       <button class="taste" data-aktion="wurf-taste" data-art="kranz">${esc(tastenSymbol('kranz'))}<small>Kranz (${daten.kranzPunkte})</small></button>
        ${taste(0)}
-       <button class="taste zurueck" data-aktion="score-zurueck" aria-label="Letzten Wurf löschen">⌫</button>
-       <button class="taste halb" data-aktion="score-taste" data-art="pumpe">${esc(tastenSymbol('pumpe'))}<small>Pumpe (0)</small></button>
-       <button class="taste halb" data-aktion="score-taste" data-art="durchlaeufer">${esc(tastenSymbol('durchlaeufer'))}<small>Durchläufer (0)</small></button>`
+       <button class="taste zurueck" data-aktion="wurf-zurueck" aria-label="Letzten Wurf löschen">⌫</button>
+       <button class="taste halb" data-aktion="wurf-taste" data-art="pumpe">${esc(tastenSymbol('pumpe'))}<small>Pumpe (0)</small></button>
+       <button class="taste halb" data-aktion="wurf-taste" data-art="durchlaeufer">${esc(tastenSymbol('durchlaeufer'))}<small>Durchläufer (0)</small></button>`
     : `${[1, 2, 3, 4, 5, 6, 7, 8, 9].map(taste).join('')}
-       <button class="taste zurueck" data-aktion="score-zurueck" aria-label="Löschen">⌫</button>
+       <button class="taste zurueck" data-aktion="wurf-zurueck" aria-label="Löschen">⌫</button>
        ${taste(0)}
-       <button class="taste ok" data-aktion="score-ok" ${ui.scoreZahl ? '' : 'disabled'}>✓</button>`;
-  return `
+       <button class="taste ok" data-aktion="wurf-ok" ${ui.wurfZahl ? '' : 'disabled'}>✓</button>`;
+  const reihe = wurfReihe(a);
+  const altePos = $('#dlg-score-inhalt .wischreihe')?.scrollLeft || 0;
+  const gesamt = reihe.reduce((s, id) => s + holz(id), 0);
+
+  $('#dlg-score-inhalt').innerHTML = `
     <div class="blatt-kopf">
-      <div><h2>🎯 ${esc(sp.name)}</h2><div class="leise">Runde ${pos.r + 1} von ${sp.cfg.runden} · ${esc(regelText(sp.cfg))}</div></div>
-      <button class="zu" data-aktion="score-zu" aria-label="Schließen (Spiel bleibt offen)">✕</button>
+      <div><h2>🎯 Würfe</h2><div class="leise">Holz heute gesamt: ${gesamt}</div></div>
+      <button class="zu" data-aktion="wurf-zu" aria-label="Schließen">✕</button>
     </div>
     <div class="blatt-koerper">
+      <div class="segment breit">
+        <button class="${proWurf ? 'an g' : ''}" data-aktion="wurf-modus" data-wert="wurf">Jeder Wurf</button>
+        <button class="${proWurf ? '' : 'an g'}" data-aktion="wurf-modus" data-wert="summe">Summe</button>
+      </div>
+      <div class="chips wischreihe abstand-klein">
+        ${reihe.map((id) => `<button class="chip ${id === st.id ? 'an' : ''}" data-aktion="wurf-person" data-id="${id}">${esc(mitgliedName(id))} · ${holz(id)}</button>`).join('')}
+      </div>
       <div class="dran">
-        <div class="dran-name">${esc(mitgliedName(pos.id))}</div>
-        <div class="leise">${proWurf ? `Wurf ${pos.w + 1} von ${n}` : 'Punkte dieser Runde eintippen, dann ✓'}</div>
+        <div class="dran-name">${esc(mitgliedName(st.id))}</div>
+        <div class="leise">${proWurf ? `Wurf ${st.n + 1} von ${n} · heute ${holz(st.id)} Holz` : `Summe eintippen, dann ✓ · heute ${holz(st.id)} Holz`}</div>
         <div class="wuerfe">${kaestchen}</div>
       </div>
-      <p class="meldung">${esc(sp.meldung || '')}</p>
+      <p class="meldung">${esc(ui.wurfMeldung || '')}</p>
       <div class="tastatur">${tasten}</div>
-      <table class="punkte abstand">
-        <thead><tr><th>Name</th><th>Runde ${pos.r + 1}</th><th>Gesamt</th></tr></thead>
-        <tbody>${sp.spieler.map((id) => `
-          <tr class="${id === pos.id ? 'jetzt' : ''}"><td>${esc(mitgliedName(id))}</td>
-            <td>${(sp.wuerfe[id][pos.r] || []).length ? rundenPunkte(sp, sp.wuerfe[id][pos.r]) : '–'}</td>
-            <td class="summe">${gesamtPunkte(sp, id)}</td></tr>`).join('')}
-        </tbody>
-      </table>
-      <div class="zeile abstand">
-        <button class="knopf" data-aktion="score-beenden">🏁 Jetzt auswerten</button>
-        <button class="knopf gefahr" data-aktion="score-abbrechen">Spiel abbrechen</button>
-      </div>
+      ${proWurf ? `
+        <div class="regel abstand"><span>Würfe pro Durchgang</span>
+          <div class="stepper">
+            <button data-aktion="wurf-anzahl" data-wert="-1" aria-label="weniger">−</button><b>${n}</b>
+            <button data-aktion="wurf-anzahl" data-wert="1" aria-label="mehr">＋</button>
+          </div></div>` : ''}
+      <p class="leise mitte">Wer dran ist, oben antippen. Die App springt ${proWurf ? `nach ${n} ${n === 1 ? 'Wurf' : 'Würfen'}` : 'nach jeder Summe'} zum Nächsten.</p>
     </div>`;
+  chipSichtbar($('#dlg-score-inhalt .wischreihe'), altePos);
 }
 
-function scoreAuswertungHtml(sp) {
-  const hoch = sp.cfg.wertung !== 'niedrig';
-  const reihe = [...sp.spieler].sort((x, y) => (hoch ? gesamtPunkte(sp, y) - gesamtPunkte(sp, x) : gesamtPunkte(sp, x) - gesamtPunkte(sp, y)));
-  const seg = (id, wert, text) => `<button class="${wert} ${sp.erg[id] === wert ? 'an' : ''}" data-aktion="score-setzen" data-id="${id}" data-wert="${wert}">${text}</button>`;
-  const zaehl = { g: 0, v: 0 };
-  for (const id of sp.spieler) if (sp.erg[id] in zaehl) zaehl[sp.erg[id]]++;
-  const p = daten.spielPreise;
-  return `
-    <div class="blatt-kopf"><div><h2>🏁 Ergebnis</h2><div class="leise">${esc(sp.name)}</div></div><button class="zu" data-aktion="score-zu" aria-label="Schließen">✕</button></div>
-    <div class="blatt-koerper">
-      <p class="leise">Vorschlag: ${hoch ? 'meiste' : 'wenigste'} Punkte 🏆, Letzter ❌. Antippen zum Ändern.</p>
-      ${reihe.map((id, i) => `
-        <div class="ergebniszeile">
-          <span class="platz">${i + 1}.</span>
-          <span class="name">${esc(mitgliedName(id))}<span class="leise"> · ${gesamtPunkte(sp, id)} P.</span></span>
-          <div class="segment">${seg(id, 'g', '🏆')}${seg(id, 'v', '❌')}${seg(id, 'n', '–')}</div>
-        </div>`).join('')}
-      <div class="zeile abstand">
-        <button class="knopf" data-aktion="score-rest" data-wert="v">Rest ❌ verloren</button>
-        <button class="knopf" data-aktion="score-rest" data-wert="g">Rest 🏆 gewonnen</button>
-      </div>
-      <p class="leise">Gewonnen ${euro(p.gewonnen)}, verloren ${euro(p.verloren)} pro Spiel.</p>
-      <button class="knopf haupt breit" data-aktion="score-speichern">Ergebnis speichern (🏆 ${zaehl.g} · ❌ ${zaehl.v})</button>
-      <button class="knopf breit abstand" data-aktion="score-zurueck">⌫ Letzten Wurf korrigieren</button>
-    </div>`;
+// ----- Sonderstrafen -----
+
+// Bisher benutzte Gründe mit zuletzt benutztem Betrag, häufigste zuerst
+function sonderVorschlaege() {
+  const m = new Map();
+  for (const a of daten.abende) for (const b of a.buchungen) {
+    if (b.ereignis !== SONDER.id || !b.grund) continue;
+    const v = m.get(b.grund) || { grund: b.grund, n: 0, zeit: 0, preis: 0 };
+    v.n++;
+    if (b.zeit >= v.zeit) { v.zeit = b.zeit; v.preis = b.preis; }
+    m.set(b.grund, v);
+  }
+  return [...m.values()].sort((x, y) => y.n - x.n || y.zeit - x.zeit).slice(0, 10);
 }
 
 // ----- Ansicht: Abrechnung -----
@@ -684,6 +640,7 @@ function abrechnungText(a) {
     const teile = evs.filter((e) => z.ereignisse[e.id] && e.id !== SONDER.id).map((e) => `${e.name} ${z.ereignisse[e.id]}`);
     const sonder = a.buchungen.filter((b) => b.mitglied === id && b.ereignis === SONDER.id);
     if (sonder.length) teile.push(`Sonderstrafe: ${sonder.map((b) => `${b.grund} ${euro(b.preis)}`).join(', ')}`);
+    if (z.holz) teile.unshift(`${z.holz} Holz`);
     if (z.gewonnen) teile.push(`gewonnen ${z.gewonnen}`);
     if (z.verloren) teile.push(`verloren ${z.verloren}`);
     return `${mitgliedName(id)}: ${euro(z.betrag)}${teile.length ? ` (${teile.join(', ')})` : ''}`;
@@ -715,18 +672,18 @@ function ansichtAbrechnung() {
         <thead><tr>
           <th>Name</th>
           ${evs.map((e) => `<th title="${esc(e.name)}">${esc(e.symbol)} ${esc(e.name)}</th>`).join('')}
-          <th>🏆</th><th>❌</th><th>Betrag</th>
+          <th>🏆</th><th>👎</th><th>🎯 Holz</th><th>Betrag</th>
         </tr></thead>
         <tbody>
           ${personen.map((id) => {
             const z = ausw.get(id) || leereZeile();
-            return `<tr><td>${esc(mitgliedName(id))}</td>${evs.map((e) => zelle(z.ereignisse[e.id])).join('')}${zelle(z.gewonnen)}${zelle(z.verloren)}<td class="summe">${euro(z.betrag)}</td></tr>`;
+            return `<tr><td>${esc(mitgliedName(id))}</td>${evs.map((e) => zelle(z.ereignisse[e.id])).join('')}${zelle(z.gewonnen)}${zelle(z.verloren)}${zelle(z.holz)}<td class="summe">${euro(z.betrag)}</td></tr>`;
           }).join('')}
         </tbody>
         <tfoot><tr>
           <td>Gesamt</td>
           ${evs.map((e) => `<td>${summe((z) => z.ereignisse[e.id] || 0)}</td>`).join('')}
-          <td>${summe((z) => z.gewonnen)}</td><td>${summe((z) => z.verloren)}</td><td>${euro(summe((z) => z.betrag))}</td>
+          <td>${summe((z) => z.gewonnen)}</td><td>${summe((z) => z.verloren)}</td><td>${summe((z) => z.holz)}</td><td>${euro(summe((z) => z.betrag))}</td>
         </tr></tfoot>
       </table>
     </div>
@@ -750,6 +707,8 @@ function ansichtStatistik() {
   const evs = benutzteEreignisse(abende);
   const personen = [...ausw.keys()].sort(nachName);
   const quote = (z) => (z.gewonnen + z.verloren ? Math.round((100 * z.gewonnen) / (z.gewonnen + z.verloren)) : null);
+  const schnittAbend = (z) => (z.holzAbende.size ? Math.round(z.holz / z.holzAbende.size) : null);
+  const schnittWurf = (z) => (z.wurfAnzahl ? (z.holzEinzeln / z.wurfAnzahl).toFixed(1).replace('.', ',') : null);
 
   // Spitzenreiter je Kategorie (bei Gleichstand alle)
   const spitze = (titel, wert, format = (n) => n, minimum = 1) => {
@@ -764,6 +723,8 @@ function ansichtStatistik() {
   };
   const besten = [
     ...evs.map((e) => spitze(`${e.symbol} Meiste ${e.name}`, (z) => z.ereignisse[e.id] || 0)),
+    spitze('🎯 Meiste Holz', (z) => z.holz, (n) => `${n} Holz`),
+    spitze('📈 Bester Holz-Schnitt pro Abend', schnittAbend, (n) => `Ø ${n} Holz`),
     spitze('🏆 Meiste Siege', (z) => z.gewonnen),
     spitze('📈 Beste Siegquote (ab 5 Spielen)', (z) => (z.gewonnen + z.verloren >= 5 ? quote(z) : null), (n) => `${n} %`, 0),
     spitze('💶 Größter Kassenbeitrag', (z) => z.betrag, euro),
@@ -783,13 +744,13 @@ function ansichtStatistik() {
         <thead><tr>
           <th>Name</th><th>Abende</th>
           ${evs.map((e) => `<th>${esc(e.symbol)} ${esc(e.name)}</th>`).join('')}
-          <th>🏆</th><th>❌</th><th>Quote</th><th>Betrag</th>
+          <th>🏆</th><th>👎</th><th>Quote</th><th>🎯 Holz</th><th>Ø Abend</th><th>Ø Wurf</th><th>Betrag</th>
         </tr></thead>
         <tbody>
           ${personen.map((id) => {
             const z = ausw.get(id);
             const q = quote(z);
-            return `<tr><td>${esc(mitgliedName(id))}</td><td>${z.abende.size}</td>${evs.map((e) => `<td class="${z.ereignisse[e.id] ? '' : 'null'}">${z.ereignisse[e.id] || 0}</td>`).join('')}<td>${z.gewonnen}</td><td>${z.verloren}</td><td>${q === null ? '–' : q + ' %'}</td><td class="summe">${euro(z.betrag)}</td></tr>`;
+            return `<tr><td>${esc(mitgliedName(id))}</td><td>${z.abende.size}</td>${evs.map((e) => `<td class="${z.ereignisse[e.id] ? '' : 'null'}">${z.ereignisse[e.id] || 0}</td>`).join('')}<td>${z.gewonnen}</td><td>${z.verloren}</td><td>${q === null ? '–' : q + ' %'}</td><td>${z.holz}</td><td>${schnittAbend(z) ?? '–'}</td><td>${schnittWurf(z) ?? '–'}</td><td class="summe">${euro(z.betrag)}</td></tr>`;
           }).join('')}
         </tbody>
       </table>
@@ -838,7 +799,7 @@ function ansichtEinstellungen() {
 
   <section class="karte">
     <h2>Ereignisse und Strafgelder</h2>
-    <p class="leise">Symbol, Name, Strafgeld in €. Die ersten ${SCHNELL_ANZAHL} eingeschalteten stehen beim Abend als Direktknopf neben jedem Namen; mit ↑ nach vorne holen.</p>
+    <p class="leise">Symbol, Name, Strafgeld in €. 👁 hell = am Abend sichtbar, dunkel = ausgeblendet. Die ersten ${SCHNELL_ANZAHL} eingeschalteten stehen beim Abend als Direktknopf neben jedem Namen; mit ↑ nach vorne holen.</p>
     <div class="liste-bearb ereignisse">
       ${daten.ereignisse.map((e, i) => `
         <div class="bearb ${e.aktiv ? '' : 'inaktiv'}">
@@ -847,7 +808,7 @@ function ansichtEinstellungen() {
           <input type="text" class="preis" inputmode="decimal" value="${preisText(e.preis)}" data-aendern="ereignis-preis" data-id="${e.id}" aria-label="Preis in Euro">
           <div class="knoepfe">
             <button class="klein" data-aktion="ereignis-hoch" data-id="${e.id}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
-            <button class="klein" data-aktion="ereignis-aktiv" data-id="${e.id}">${e.aktiv ? 'an' : 'aus'}</button>
+            <button class="klein auge ${e.aktiv ? '' : 'aus'}" data-aktion="ereignis-aktiv" data-id="${e.id}" aria-label="${e.aktiv ? 'Am Abend sichtbar – zum Ausblenden tippen' : 'Ausgeblendet – zum Einblenden tippen'}">👁</button>
             <button class="klein" data-aktion="ereignis-weg" data-id="${e.id}" aria-label="Löschen">🗑</button>
           </div>
         </div>`).join('')}
@@ -864,8 +825,8 @@ function ansichtEinstellungen() {
   </section>
 
   <section class="karte">
-    <h2>Punkte erfassen</h2>
-    <label class="feld"><span>Punkte für einen Kranz</span>
+    <h2>Würfe erfassen</h2>
+    <label class="feld"><span>Holz für einen Kranz</span>
       <input type="text" inputmode="numeric" value="${daten.kranzPunkte}" data-aendern="kranzpunkte"></label>
     <button class="knopf breit" data-aktion="score-auto">${daten.scoreAutoBuchen ? '✅' : '⬜'} Eine 9 bucht automatisch „Alle Neune“</button>
     <p class="leise">Die Tasten Kranz, Pumpe und Durchläufer im Zahlenfeld buchen immer das passende Ereignis. Eine normale 0 bucht nichts.</p>
@@ -873,20 +834,15 @@ function ansichtEinstellungen() {
 
   <section class="karte">
     <h2>Spiele zur Auswahl</h2>
-    <p class="leise">Antippen, um die Regeln fürs Punkte-Erfassen einzustellen.</p>
     <div class="liste-bearb">
       ${daten.spielVorlagen.map((v, i) => `
-        <details class="vorlage">
-          <summary><b>${esc(v.name)}</b><span class="leise">${esc(regelText(v))}</span></summary>
-          <div class="bearb">
-            <input type="text" class="name" value="${esc(v.name)}" data-aendern="vorlage-name" data-i="${i}" aria-label="Spielname">
-            <div class="knoepfe">
-              <button class="klein" data-aktion="vorlage-hoch" data-i="${i}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
-              <button class="klein" data-aktion="vorlage-weg" data-i="${i}" aria-label="Löschen">🗑</button>
-            </div>
+        <div class="bearb">
+          <input type="text" class="name" value="${esc(v.name)}" data-aendern="vorlage-name" data-i="${i}" aria-label="Spielname">
+          <div class="knoepfe">
+            <button class="klein" data-aktion="vorlage-hoch" data-i="${i}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
+            <button class="klein" data-aktion="vorlage-weg" data-i="${i}" aria-label="Löschen">🗑</button>
           </div>
-          ${regelFelder(v, `data-aktion="vorlage-regel" data-i="${i}"`)}
-        </details>`).join('')}
+        </div>`).join('')}
     </div>
     <div class="zeile abstand">
       <input type="text" id="neu-vorlage" placeholder="Neues Spiel" enterkeyhint="done" autocomplete="off" data-enter="vorlage-neu" style="flex:1">
@@ -926,7 +882,7 @@ function mitgliedAnlegen(eingabeId) {
   return m;
 }
 
-// Ein Spielergebnis für eine einzelne Person (Direktknopf 🏆/❌).
+// Ein Spielergebnis für eine einzelne Person (Direktknopf 🏆/👎).
 function spielEinzeln(id, art) {
   const a = aktuellerAbend();
   if (!a) return null;
@@ -1022,7 +978,7 @@ const aktionen = {
     if (!s) return;
     vibrieren();
     zeichnen();
-    hinweis(`${el.dataset.art === 'g' ? '🏆 Gewonnen' : '❌ Verloren'}: ${mitgliedName(id)}`, {
+    hinweis(`${el.dataset.art === 'g' ? '🏆 Gewonnen' : '👎 Verloren'}: ${mitgliedName(id)}`, {
       text: 'Rückgängig',
       tun: () => { const a = aktuellerAbend(); if (a) { a.spiele = a.spiele.filter((x) => x.id !== s.id); speichern(); zeichnen(); } },
     });
@@ -1059,129 +1015,61 @@ const aktionen = {
     zeichnen();
   },
 
-  // Punkte erfassen
-  'score-setup'() {
-    const a = aktuellerAbend();
-    if (!a || !ui.spiel) return;
-    const name = ui.spiel.name.trim() || 'Spiel';
-    const { name: _n, ...regeln } = vorlage(name) || SPIEL_STANDARD;
-    ui.scoreSetup = { name, cfg: { ...SPIEL_STANDARD, ...regeln }, spieler: new Set(a.teilnehmer) };
-    $('#dlg-spiel').close();
-    scoreZeichnen();
+  'sonder-vorschlag'(el) {
+    $('#sonder-grund').value = el.dataset.grund;
+    $('#sonder-betrag').value = preisText(+el.dataset.preis);
+  },
+
+  // Würfe des Abends
+  'wurf-oeffnen'() {
+    if (!aktuellerAbend()) return;
+    ui.wurfZahl = '';
+    ui.wurfMeldung = '';
+    wurfZeichnen();
     $('#dlg-score').showModal();
   },
-  'score-oeffnen'() {
-    scoreZeichnen();
-    $('#dlg-score').showModal();
-  },
-  'score-zu'() { $('#dlg-score').close(); },
-  'score-setup-spieler'(el) {
-    const s = ui.scoreSetup.spieler;
-    s.has(el.dataset.id) ? s.delete(el.dataset.id) : s.add(el.dataset.id);
-    scoreZeichnen();
-  },
-  'score-regel'(el) {
-    regelAendern(ui.scoreSetup.cfg, el.dataset.feld, el.dataset.wert);
-    scoreZeichnen();
-  },
-  'score-start'() {
-    const a = aktuellerAbend();
-    const st = ui.scoreSetup;
-    if (!a || !st || !st.spieler.size) return;
-    const spieler = a.teilnehmer.filter((id) => st.spieler.has(id)).sort(nachName);
-    a.laufendesSpiel = {
-      id: neueId(), name: st.name, cfg: st.cfg, spieler,
-      wuerfe: Object.fromEntries(spieler.map((id) => [id, []])),
-      log: [], auswertung: false, erg: {}, meldung: '',
-    };
-    ui.scoreSetup = null;
-    ui.scoreZahl = '';
+  'wurf-zu'() { $('#dlg-score').close(); },
+  'wurf-person'(el) {
+    const st = wurfStand(aktuellerAbend());
+    st.id = el.dataset.id;
+    st.n = 0;
+    ui.wurfZahl = '';
+    ui.wurfMeldung = '';
     speichern();
-    zeichnen();
-    scoreZeichnen();
+    wurfZeichnen();
   },
-  'score-zahl'(el) {
-    const sp = aktuellerAbend()?.laufendesSpiel;
-    if (!sp) return;
-    if (sp.cfg.eingabe === 'runde') {
-      ui.scoreZahl = ((ui.scoreZahl || '') + el.dataset.wert).replace(/^0+(?=\d)/, '').slice(0, 4);
-      scoreZeichnen();
+  'wurf-modus'(el) {
+    const st = wurfStand(aktuellerAbend());
+    if (st.modus !== el.dataset.wert) { st.modus = el.dataset.wert; st.n = 0; }
+    ui.wurfZahl = '';
+    speichern();
+    wurfZeichnen();
+  },
+  'wurf-anzahl'(el) {
+    daten.wuerfeProDurchgang = Math.min(9, Math.max(1, daten.wuerfeProDurchgang + +el.dataset.wert));
+    speichern();
+    wurfZeichnen();
+  },
+  'wurf-zahl'(el) {
+    const st = wurfStand(aktuellerAbend());
+    if (st.modus === 'summe') {
+      ui.wurfZahl = ((ui.wurfZahl || '') + el.dataset.wert).replace(/^0+(?=\d)/, '').slice(0, 4);
+      wurfZeichnen();
     } else {
       wurfEintragen(+el.dataset.wert, null);
     }
   },
-  'score-kranz'() { wurfEintragen(+daten.kranzPunkte || 0, 'kranz'); },
-  'score-taste'(el) { wurfEintragen(0, el.dataset.art); },
-  'score-ok'() {
-    if (ui.scoreZahl === undefined || ui.scoreZahl === '') return;
-    const n = parseInt(ui.scoreZahl, 10) || 0;
-    ui.scoreZahl = '';
-    wurfEintragen(n, null);
+  'wurf-taste'(el) {
+    const art = el.dataset.art;
+    wurfEintragen(art === 'kranz' ? (+daten.kranzPunkte || 0) : 0, art);
   },
-  'score-zurueck'() {
-    const a = aktuellerAbend();
-    const sp = a?.laufendesSpiel;
-    if (!sp) return;
-    if (ui.scoreZahl) { ui.scoreZahl = ui.scoreZahl.slice(0, -1); scoreZeichnen(); return; }
-    const letzter = sp.log.pop();
-    if (!letzter) return;
-    const t = sp.wuerfe[letzter.id][letzter.r].pop();
-    if (t?.b) a.buchungen = a.buchungen.filter((b) => b.id !== t.b);
-    sp.auswertung = false;
-    sp.meldung = `Letzten Wurf von ${mitgliedName(letzter.id)} gelöscht`;
-    speichern();
-    zeichnen();
-    scoreZeichnen();
+  'wurf-ok'() {
+    if (!ui.wurfZahl) return;
+    const n = parseInt(ui.wurfZahl, 10) || 0;
+    ui.wurfZahl = '';
+    wurfEintragen(n, null, true);
   },
-  'score-beenden'() {
-    const sp = aktuellerAbend()?.laufendesSpiel;
-    if (!sp || !confirm('Spiel jetzt beenden und auswerten?')) return;
-    scoreAuswerten(sp);
-    speichern();
-    scoreZeichnen();
-  },
-  'score-setzen'(el) {
-    const sp = aktuellerAbend()?.laufendesSpiel;
-    if (!sp) return;
-    sp.erg[el.dataset.id] = el.dataset.wert;
-    speichern();
-    scoreZeichnen();
-  },
-  'score-rest'(el) {
-    const sp = aktuellerAbend()?.laufendesSpiel;
-    if (!sp) return;
-    for (const id of sp.spieler) if (sp.erg[id] === 'n') sp.erg[id] = el.dataset.wert;
-    speichern();
-    scoreZeichnen();
-  },
-  'score-speichern'() {
-    const a = aktuellerAbend();
-    const sp = a?.laufendesSpiel;
-    if (!sp) return;
-    const nach = (w) => sp.spieler.filter((id) => sp.erg[id] === w);
-    a.spiele.push({
-      id: neueId(), zeit: Date.now(), name: sp.name, gewonnen: nach('g'), verloren: nach('v'),
-      preisGewonnen: daten.spielPreise.gewonnen, preisVerloren: daten.spielPreise.verloren,
-      punkte: Object.fromEntries(sp.spieler.map((id) => [id, gesamtPunkte(sp, id)])),
-      cfg: sp.cfg, wuerfe: sp.wuerfe,
-    });
-    a.laufendesSpiel = null;
-    speichern();
-    $('#dlg-score').close();
-    zeichnen();
-    hinweis('Spiel gespeichert 🎯');
-  },
-  'score-abbrechen'() {
-    const a = aktuellerAbend();
-    const sp = a?.laufendesSpiel;
-    if (!sp || !confirm('Spiel abbrechen? Die Punkte und die dabei automatisch gebuchten Pumpen usw. werden gelöscht.')) return;
-    const auto = new Set(Object.values(sp.wuerfe).flat(2).map((t) => t.b).filter(Boolean));
-    a.buchungen = a.buchungen.filter((b) => !auto.has(b.id));
-    a.laufendesSpiel = null;
-    speichern();
-    $('#dlg-score').close();
-    zeichnen();
-  },
+  'wurf-zurueck'() { wurfZurueck(); },
 
   buchen(el) {
     const a = aktuellerAbend();
@@ -1352,7 +1240,8 @@ const aktionen = {
   'mitglied-weg'(el) {
     const id = el.dataset.id;
     const benutzt = daten.abende.some((a) => a.teilnehmer.includes(id) || a.buchungen.some((b) => b.mitglied === id)
-      || a.spiele.some((s) => s.gewonnen.includes(id) || s.verloren.includes(id)));
+      || a.spiele.some((s) => s.gewonnen.includes(id) || s.verloren.includes(id))
+      || (a.wuerfe || []).some((w) => w.mitglied === id));
     if (benutzt) { alert('Dieses Mitglied kommt in gespeicherten Abenden vor. Setz es stattdessen auf „inaktiv“.'); return; }
     if (!confirm(`${mitgliedName(id)} löschen?`)) return;
     daten.mitglieder = daten.mitglieder.filter((m) => m.id !== id);
@@ -1381,15 +1270,6 @@ const aktionen = {
     daten.spielVorlagen.splice(+el.dataset.i, 1);
     speichern();
     zeichnen();
-  },
-  'vorlage-regel'(el) {
-    const v = daten.spielVorlagen[+el.dataset.i];
-    if (!v) return;
-    regelAendern(v, el.dataset.feld, el.dataset.wert);
-    speichern();
-    const offen = [...document.querySelectorAll('details.vorlage')].map((d) => d.open);
-    zeichnen();
-    document.querySelectorAll('details.vorlage').forEach((d, i) => { d.open = offen[i]; });
   },
   'score-auto'() {
     daten.scoreAutoBuchen = !daten.scoreAutoBuchen;
@@ -1598,12 +1478,12 @@ function zugEnde(uebernehmen) {
 
 for (const dlg of document.querySelectorAll('dialog')) {
   // Tippen auf den abgedunkelten Rand schließt das Blatt
-  if (dlg.id === 'dlg-score') continue;   // Punkte-Erfassung nicht aus Versehen schließen
+  if (dlg.id === 'dlg-score') continue;   // Würfe-Erfassung nicht aus Versehen schließen
   dlg.addEventListener('click', (e) => { if (e.target === dlg) dlg.close(); });
 }
 $('#dlg-spieler').addEventListener('close', () => { ui.blatt = null; });
 $('#dlg-spiel').addEventListener('close', () => { ui.spiel = null; });
-$('#dlg-score').addEventListener('close', () => { ui.scoreSetup = null; zeichnen(); });
+$('#dlg-score').addEventListener('close', () => { ui.wurfZahl = ''; zeichnen(); });
 document.addEventListener('visibilitychange', bildschirmWachHalten);
 
 // Offline-Fähigkeit und Updates

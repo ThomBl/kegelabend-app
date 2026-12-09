@@ -369,3 +369,19 @@ table.punkte tr.jetzt td { background: color-mix(in srgb, var(--gold) 18%, var(-
 }
 .chips.wischreihe::-webkit-scrollbar { display: none; }
 .chips.wischreihe .chip { flex: none; white-space: nowrap; scroll-snap-align: start; }
+
+/* Holz in der Spielerzeile */
+.spielerzeile .werte { display: flex; gap: 10px; align-items: baseline; flex: none; }
+.spielerzeile .holz { font-size: .9rem; font-weight: 700; color: var(--text-leise); }
+
+/* Augen-Symbol: hell = sichtbar, dunkel = ausgeblendet */
+.klein.auge { font-size: 1.2rem; }
+.klein.auge.aus { opacity: .3; filter: grayscale(1); }
+.bearb.inaktiv .klein.auge { opacity: .3; }
+
+/* Umschalter Jeder Wurf / Summe über die volle Breite */
+.segment.breit { display: flex; }
+.segment.breit button { flex: 1; min-height: 48px; font-weight: 600; }
+
+/* Aktionsleiste mit drei Knöpfen */
+.aktionsleiste .knopf:not(.haupt) { flex: none; padding: 10px 14px; }

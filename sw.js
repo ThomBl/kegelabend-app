@@ -1,7 +1,7 @@
 // Service Worker: Mit Netz immer die neueste Version laden, ohne Netz (oder bei sehr
 // langsamem Netz auf der Kegelbahn) die zuletzt gespeicherte nehmen.
 // CACHE bei jeder Änderung zusammen mit APP_VERSION in app.js hochzählen.
-const CACHE = 'kegelabend-v7';
+const CACHE = 'kegelabend-v8';
 const DATEIEN = [
   './',
   './index.html',
