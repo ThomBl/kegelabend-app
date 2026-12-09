@@ -1,9 +1,9 @@
 'use strict';
-// KCgmBh – Kegelabend erfassen und abrechnen.
+// Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '1';
-const SPEICHER_KEY = 'kcgmbh-daten';
+const APP_VERSION = '2';
+const SPEICHER_KEY = 'kegelabend-daten';
 const SCHEMA = 1;
 
 // ---------- Daten ----------
@@ -11,7 +11,7 @@ const SCHEMA = 1;
 function standardDaten() {
   return {
     schema: SCHEMA,
-    verein: 'KCgmBh',
+    verein: '',                // Vereinsname, wird in der App eingetragen
     mitglieder: [],            // {id, name, aktiv}
     ereignisse: [              // {id, name, symbol, preis (Cent), aktiv}
       { id: 'pumpe', name: 'Pumpe', symbol: '💨', preis: 20, aktiv: true },
@@ -149,8 +149,8 @@ function hinweis(text, knopf) {
 
 function zeichnen() {
   document.querySelectorAll('.reiter button').forEach((b) => b.classList.toggle('aktiv', b.dataset.ziel === ui.ansicht));
-  $('#vereinsname').textContent = daten.verein || 'KCgmBh';
-  document.title = daten.verein || 'KCgmBh';
+  $('#vereinsname').textContent = daten.verein || 'Kegelabend';
+  document.title = daten.verein || 'Kegelabend';
   const ansichten = { abend: ansichtAbend, abrechnung: ansichtAbrechnung, statistik: ansichtStatistik, einstellungen: ansichtEinstellungen };
   $('#inhalt').innerHTML = ansichten[ui.ansicht]();
   if (ui.blatt) blattZeichnen();
@@ -347,7 +347,7 @@ function abrechnungText(a) {
     if (z.verloren) teile.push(`verloren ${z.verloren}`);
     return `${mitgliedName(id)}: ${euro(z.betrag)}${teile.length ? ` (${teile.join(', ')})` : ''}`;
   });
-  return `${daten.verein || 'KCgmBh'} – Kegelabend ${datumKurz(a.datum)}\n\n${zeilen.join('\n')}\n\nGesamt: ${euro(kasse(ausw))}`;
+  return `${daten.verein ? daten.verein + ' – ' : ''}Kegelabend ${datumKurz(a.datum)}\n\n${zeilen.join('\n')}\n\nGesamt: ${euro(kasse(ausw))}`;
 }
 
 function ansichtAbrechnung() {
@@ -475,7 +475,7 @@ function ansichtEinstellungen() {
   return `
   <section class="karte">
     <h2>Verein</h2>
-    <label class="feld"><span>Name</span><input type="text" value="${esc(daten.verein)}" data-aendern="verein"></label>
+    <label class="feld"><span>Name (erscheint oben und in der Abrechnung)</span><input type="text" value="${esc(daten.verein)}" placeholder="Name eures Vereins" data-aendern="verein"></label>
   </section>
 
   <section class="karte">
@@ -530,7 +530,7 @@ function ansichtEinstellungen() {
     </div>
     <button class="knopf gefahr abstand" data-aktion="alles-loeschen">Alle Daten löschen</button>
   </section>
-  <p class="leise" style="text-align:center">KCgmBh · Version ${APP_VERSION}</p>`;
+  <p class="leise" style="text-align:center">Kegelabend · Version ${APP_VERSION}</p>`;
 }
 
 // ---------- Aktionen ----------
@@ -817,7 +817,7 @@ const aktionen = {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `kcgmbh-sicherung-${heute()}.json`;
+    link.download = `kegelabend-sicherung-${heute()}.json`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -840,7 +840,7 @@ const aenderungen = {
   'start-datum'(el) { ui.startDatum = el.value || heute(); },
   'abrechnung-abend'(el) { ui.abrechnungAbend = el.value; zeichnen(); },
   'stat-jahr'(el) { ui.statJahr = el.value; zeichnen(); },
-  verein(el) { daten.verein = el.value.trim() || 'KCgmBh'; speichern(); zeichnen(); },
+  verein(el) { daten.verein = el.value.trim(); speichern(); zeichnen(); },
   'mitglied-name'(el) {
     const m = mitglied(el.dataset.id);
     if (!m) return;
@@ -867,7 +867,7 @@ const aenderungen = {
         zeichnen();
         hinweis('Sicherung eingelesen');
       } catch (e) {
-        alert('Diese Datei ist keine gültige KCgmBh-Sicherung.');
+        alert('Diese Datei ist keine gültige Kegelabend-Sicherung.');
       }
     };
     leser.readAsText(datei);
