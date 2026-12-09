@@ -2,9 +2,9 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 7;
+const SCHEMA = 8;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
@@ -86,6 +86,14 @@ function migrieren(d) {
   if ((d.schema || 1) < 6) {
     if (!d.ereignisse.some((e) => e.id === KLINGEL.id || e.name.toLowerCase() === 'klingel')) d.ereignisse.push({ ...KLINGEL });
     for (const a of d.abende) delete a.laufendesSpiel;
+  }
+  // Schema 8: Bezahlt-Haken je Abend (a.bezahlt = {id: true}); schon beendete Abende gelten als bezahlt
+  if ((d.schema || 1) < 8) {
+    for (const a of d.abende) {
+      if (a.bezahlt) continue;
+      a.bezahlt = {};
+      if (a.abgeschlossen) for (const [id, z] of auswerten([a])) if (z.betrag) a.bezahlt[id] = true;
+    }
   }
   // Schema 7: Logo, Vereinsfarbe, Kassenstand (Vorgaben oben ergänzt), Sitzreihenfolge je Abend (a.reihe, optional)
   d.schema = SCHEMA;
@@ -190,10 +198,13 @@ function auswerten(abende) {
   }
   return r;
 }
-const leereZeile = () => ({
-  ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set(),
-  holz: 0, wurfAnzahl: 0, holzEinzeln: 0, holzAbende: new Set(),
-});
+// Funktionsdeklaration, damit die Migration sie schon beim Laden nutzen kann
+function leereZeile() {
+  return {
+    ereignisse: {}, gewonnen: 0, verloren: 0, betrag: 0, abende: new Set(),
+    holz: 0, wurfAnzahl: 0, holzEinzeln: 0, holzAbende: new Set(),
+  };
+}
 
 // Ereignisse, die in den Abenden vorkommen, in der eingestellten Reihenfolge.
 function benutzteEreignisse(abende) {
@@ -201,8 +212,14 @@ function benutzteEreignisse(abende) {
   return [...daten.ereignisse, SONDER].filter((e) => benutzt.has(e.id));
 }
 const kasse = (ausw) => [...ausw.values()].reduce((s, z) => s + z.betrag, 0);
-// Vereinskasse: eingetragener Stand plus alle Abende nach dessen Datum
-const kassenstand = () => daten.kasse.betrag + kasse(auswerten(daten.abende.filter((a) => !daten.kasse.datum || a.datum > daten.kasse.datum)));
+// Bezahlte bzw. offene Beträge eines Abends
+const bezahltSumme = (a, ausw = auswerten([a])) => [...ausw].reduce((s, [id, z]) => s + (a.bezahlt?.[id] ? z.betrag : 0), 0);
+const kassenAbende = () => daten.abende.filter((a) => !daten.kasse.datum || a.datum > daten.kasse.datum);
+// Vereinskasse: eingetragener Stand plus alles, was an späteren Abenden bezahlt wurde
+const kassenstand = () => daten.kasse.betrag + kassenAbende().reduce((s, a) => s + bezahltSumme(a), 0);
+const offenGesamt = () => daten.abende.reduce((s, a) => s + kasse(auswerten([a])) - bezahltSumme(a), 0);
+// Sicherung fällig, wenn seit der letzten Sicherung ein Abend beendet wurde
+const sicherungFaellig = () => daten.abende.some((a) => a.abgeschlossen && (a.beendet || 0) > Math.max(daten.letzteSicherung || 0, daten.sicherungSpaeter || 0));
 
 // ---------- Kurzer Hinweis ----------
 
@@ -350,10 +367,21 @@ function abendStart() {
   const aktive = daten.mitglieder.filter((m) => m.aktiv).sort((x, y) => x.name.localeCompare(y.name, 'de'));
   if (!ui.startAuswahl) ui.startAuswahl = new Set(aktive.map((m) => m.id));
   const gewaehlt = aktive.filter((m) => ui.startAuswahl.has(m.id)).length;
-  const kassenKarte = daten.kasse.datum || daten.kasse.betrag ? `
+  const offen = offenGesamt();
+  const kassenKarte = (daten.kasse.datum || daten.kasse.betrag ? `
   <section class="karte kassenkarte">
     <span>💰 Vereinskasse</span><b>${euro(kassenstand())}</b>
-  </section>` : '';
+  </section>` : '') + (offen > 0 ? `
+  <button class="karte kassenkarte offen" data-aktion="offen-zeigen">
+    <span>⏳ Noch nicht bezahlt</span><b>${euro(offen)}</b>
+  </button>` : '') + (sicherungFaellig() ? `
+  <section class="karte erinnerung">
+    <p><b>💾 Abend beendet – jetzt sichern?</b><br><span class="leise">Die Daten liegen nur auf diesem Gerät. Schick die Sicherung z. B. per WhatsApp an dich selbst.</span></p>
+    <div class="zeile">
+      <button class="knopf haupt" data-aktion="export">📤 Sicherung senden</button>
+      <button class="knopf" data-aktion="sicherung-spaeter">Später</button>
+    </div>
+  </section>` : '');
   return `
   ${daten.logo ? `<img class="logo-gross" src="${daten.logo}" alt="">` : ''}
   ${kassenKarte}
@@ -779,7 +807,7 @@ function abrechnungText(a) {
     if (z.holz) teile.unshift(`${z.holz} Holz`);
     if (z.gewonnen) teile.push(`gewonnen ${z.gewonnen}`);
     if (z.verloren) teile.push(`verloren ${z.verloren}`);
-    return `${mitgliedName(id)}: ${euro(z.betrag)}${teile.length ? ` (${teile.join(', ')})` : ''}`;
+    return `${mitgliedName(id)}: ${euro(z.betrag)}${teile.length ? ` (${teile.join(', ')})` : ''}${z.betrag && a.bezahlt?.[id] ? ' ✓ bezahlt' : ''}`;
   });
   return `${daten.verein ? daten.verein + ' – ' : ''}Kegelabend ${datumKurz(a.datum)}\n\n${zeilen.join('\n')}\n\nGesamt: ${euro(kasse(ausw))}`;
 }
@@ -823,6 +851,13 @@ function ansichtAbrechnung() {
         </tr></tfoot>
       </table>
     </div>
+    ${personen.some((id) => (ausw.get(id) || leereZeile()).betrag) ? `
+    <h3>Bezahlt? <span class="leise">(antippen zum Abhaken)</span></h3>
+    <div class="chips">
+      ${personen.filter((id) => (ausw.get(id) || leereZeile()).betrag).map((id) => `
+        <button class="chip ${a.bezahlt?.[id] ? 'an' : ''}" data-aktion="bezahlt" data-id="${id}">${a.bezahlt?.[id] ? '✓ ' : ''}${esc(mitgliedName(id))} · ${euro(ausw.get(id).betrag)}</button>`).join('')}
+    </div>
+    <p class="leise">Bezahlt ${euro(bezahltSumme(a, ausw))} von ${euro(kasse(ausw))}${kasse(ausw) - bezahltSumme(a, ausw) > 0 ? ` · offen ${euro(kasse(ausw) - bezahltSumme(a, ausw))}` : ' · alles bezahlt ✓'}. Nur Bezahltes zählt zur Vereinskasse.</p>` : ''}
     <div class="zeile abstand">
       <button class="knopf" data-aktion="teilen">📤 Teilen / Kopieren</button>
       ${laeuft ? `<button class="knopf haupt" data-aktion="abend-beenden">✅ Abend beenden</button>` : ''}
@@ -1009,13 +1044,14 @@ function ansichtEinstellungen() {
 
   <section class="karte">
     <h2>Datensicherung</h2>
-    <p class="leise">Die Daten liegen nur auf diesem Gerät. Nach jedem Abend eine Sicherung speichern, z. B. per Teilen an dich selbst oder in die Cloud. Letzte Sicherung: ${esc(sicherung)}.</p>
+    <p class="leise">Die Daten liegen nur auf diesem Gerät. Nach jedem Abend eine Sicherung senden, z. B. per WhatsApp an dich selbst. Letzte Sicherung: ${esc(sicherung)}.</p>
     <div class="zeile">
-      <button class="knopf haupt" data-aktion="export">💾 Sicherung speichern</button>
+      <button class="knopf haupt" data-aktion="export">📤 Sicherung senden</button>
       <label class="knopf">📂 Sicherung einlesen
-        <input type="file" accept="application/json,.json" data-aendern="import" hidden>
+        <input type="file" data-aendern="import" hidden>
       </label>
     </div>
+    <p class="leise"><b>Auf ein anderes Gerät umziehen</b> (z. B. aufs Tablet an der Bahn): hier „Sicherung senden“ per WhatsApp an dich selbst. Auf dem anderen Gerät die Datei in WhatsApp antippen und speichern (landet in „Downloads“), dann in der App „Sicherung einlesen“ und die Datei wählen.</p>
     <button class="knopf gefahr abstand" data-aktion="alles-loeschen">Alle Daten löschen</button>
   </section>
   <p class="leise" style="text-align:center">Kegelabend · Version ${APP_VERSION}</p>`;
@@ -1356,10 +1392,33 @@ const aktionen = {
     const a = aktuellerAbend();
     if (!a || !confirm('Abend beenden? Er bleibt in Abrechnung und Statistik und kann wieder geöffnet werden.')) return;
     a.abgeschlossen = true;
+    a.beendet = Date.now();
     daten.aktuellerAbend = null;
+    ui.ansicht = 'abend';   // Startseite zeigt die Erinnerung an die Sicherung
     speichern();
     zeichnen();
-    hinweis('Abend beendet. Denk an die Sicherung!', { text: 'Jetzt sichern', tun: () => aktionen.export() });
+  },
+  'offen-zeigen'() {
+    // Neuester Abend, an dem noch jemand nicht bezahlt hat
+    const a = abendeAbsteigend().find((x) => kasse(auswerten([x])) > bezahltSumme(x));
+    if (a) ui.abrechnungAbend = a.id;
+    ui.ansicht = 'abrechnung';
+    zeichnen();
+  },
+  bezahlt(el) {
+    const a = abendById(ui.abrechnungAbend);
+    if (!a) return;
+    a.bezahlt ||= {};
+    if (a.bezahlt[el.dataset.id]) delete a.bezahlt[el.dataset.id]; else a.bezahlt[el.dataset.id] = true;
+    speichern();
+    vibrieren();
+    zeichnen();
+  },
+  'sicherung-spaeter'() {
+    // Erinnerung bis zum nächsten beendeten Abend ausblenden
+    daten.sicherungSpaeter = Date.now();
+    speichern();
+    zeichnen();
   },
   'abend-oeffnen'() {
     const a = abendById(ui.abrechnungAbend);
@@ -1471,19 +1530,36 @@ const aktionen = {
     speichern();
     zeichnen();
   },
-  export() {
-    const blob = new Blob([JSON.stringify(daten, null, 2)], { type: 'application/json' });
+  async export() {
+    const name = `kegelabend-sicherung-${heute()}.json`;
+    const inhalt = JSON.stringify({ ...daten, letzteSicherung: Date.now() });
+    // Handy: über das Teilen-Menü senden (WhatsApp, Mail, Drive …)
+    const datei = new File([inhalt], name, { type: 'application/json' });
+    if (navigator.canShare?.({ files: [datei] })) {
+      try {
+        await navigator.share({ files: [datei], title: 'Kegelabend-Sicherung' });
+        daten.letzteSicherung = Date.now();
+        speichern();
+        zeichnen();
+        hinweis('Sicherung gesendet ✓');
+        return;
+      } catch (e) {
+        if (e.name === 'AbortError') return;
+      }
+    }
+    const blob = new Blob([inhalt], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `kegelabend-sicherung-${heute()}.json`;
+    link.download = name;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 2000);
     daten.letzteSicherung = Date.now();
     speichern();
-    if (ui.ansicht === 'einstellungen') zeichnen();
+    zeichnen();
+    hinweis('Sicherung in „Downloads“ gespeichert ✓');
   },
   'alles-loeschen'() {
     if (!confirm('Wirklich ALLE Daten (Mitglieder, Abende, Einstellungen) auf diesem Gerät löschen?')) return;

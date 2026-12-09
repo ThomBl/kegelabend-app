@@ -403,3 +403,7 @@ table.punkte tr.jetzt td { background: color-mix(in srgb, var(--akzent) 18%, var
 .ereignis .griff { color: var(--text-leise); font-size: 1.3rem; }
 .kopf-knoepfe { display: flex; gap: 8px; flex: none; }
 .kopf-knoepfe .knopf { padding-left: 12px; padding-right: 12px; }
+.kassenkarte.offen { width: 100%; font: inherit; color: inherit; text-align: left; }
+.kassenkarte.offen b { color: var(--rot); }
+.erinnerung { border: 2px solid var(--akzent); }
+.erinnerung p { margin: 0 0 10px; }
