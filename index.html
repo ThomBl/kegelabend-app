@@ -14,15 +14,22 @@
 <body>
   <header class="kopf">
     <h1 id="vereinsname">Kegelabend</h1>
-    <nav class="reiter" aria-label="Bereiche">
-      <button data-aktion="ansicht" data-ziel="abend">🎳 Abend</button>
-      <button data-aktion="ansicht" data-ziel="abrechnung">💶 Abrechnung</button>
-      <button data-aktion="ansicht" data-ziel="statistik">📊 Statistik</button>
-      <button data-aktion="ansicht" data-ziel="einstellungen">⚙️ Einstellungen</button>
-    </nav>
   </header>
 
   <main id="inhalt"></main>
+
+  <!-- Aktionsleiste des laufenden Abends (über der Reiterleiste) -->
+  <div id="aktionsleiste" class="aktionsleiste" hidden>
+    <button class="knopf haupt" data-aktion="spiel-neu">🏁 Spiel eintragen</button>
+    <button class="knopf" data-aktion="teilnehmer-oeffnen">＋ Person</button>
+  </div>
+
+  <nav class="reiter" aria-label="Bereiche">
+    <button data-aktion="ansicht" data-ziel="abend"><span class="ico">🎳</span>Abend</button>
+    <button data-aktion="ansicht" data-ziel="abrechnung"><span class="ico">💶</span>Abrechnung</button>
+    <button data-aktion="ansicht" data-ziel="statistik"><span class="ico">📊</span>Statistik</button>
+    <button data-aktion="ansicht" data-ziel="einstellungen"><span class="ico">⚙️</span>Einstellungen</button>
+  </nav>
 
   <!-- Buchen für eine Person -->
   <dialog id="dlg-spieler" class="blatt">

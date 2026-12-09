@@ -47,24 +47,47 @@ button { cursor: pointer; touch-action: manipulation; }
 h2 { font-size: 1.25rem; margin: 0 0 .75rem; }
 h3 { font-size: 1.05rem; margin: 1.25rem 0 .5rem; }
 
-/* Kopf und Reiter */
+/* Kopf oben, Reiterleiste unten (Daumen-Reichweite am Handy) */
+:root { --reiter-hoehe: 62px; --aktion-hoehe: 72px; }
 .kopf {
   position: sticky; top: 0; z-index: 5;
   background: var(--gruen);
   color: #fff;
-  padding: calc(env(safe-area-inset-top) + 8px) 16px 0;
+  padding: calc(env(safe-area-inset-top) + 12px) 16px 12px;
 }
-.kopf h1 { margin: 0 0 6px; font-size: 1.2rem; letter-spacing: .02em; }
-.reiter { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.kopf h1 { margin: 0; font-size: 1.2rem; letter-spacing: .02em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.reiter {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 10;
+  display: flex;
+  background: var(--flaeche); border-top: 1px solid var(--linie);
+  padding-bottom: env(safe-area-inset-bottom);
+}
 .reiter button {
-  flex: 1 0 auto;
-  background: transparent; border: 0; color: rgba(255,255,255,.75);
-  padding: 10px 12px; border-bottom: 3px solid transparent;
-  white-space: nowrap;
+  flex: 1 1 0; min-width: 0;
+  height: var(--reiter-hoehe);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  background: transparent; border: 0; color: var(--text-leise);
+  font-size: .72rem; border-top: 3px solid transparent;
 }
-.reiter button.aktiv { color: #fff; border-bottom-color: var(--gold); font-weight: 600; }
+.reiter .ico { font-size: 1.35rem; line-height: 1; }
+.reiter button.aktiv { color: var(--gruen-hell); border-top-color: var(--gold); font-weight: 700; }
 
-main { padding: 16px; max-width: 1100px; margin: 0 auto; padding-bottom: 96px; }
+main {
+  padding: 16px; max-width: 1100px; margin: 0 auto;
+  padding-bottom: calc(var(--reiter-hoehe) + env(safe-area-inset-bottom) + 24px);
+}
+body.mit-aktion main { padding-bottom: calc(var(--reiter-hoehe) + var(--aktion-hoehe) + env(safe-area-inset-bottom) + 24px); }
+
+/* Aktionsleiste über den Reitern, solange ein Abend läuft */
+.aktionsleiste {
+  position: fixed; left: 0; right: 0; z-index: 9;
+  bottom: calc(var(--reiter-hoehe) + env(safe-area-inset-bottom));
+  display: flex; gap: 10px; padding: 10px 16px;
+  background: var(--grund); border-top: 1px solid var(--linie);
+}
+.aktionsleiste .knopf { min-height: 52px; }
+.aktionsleiste .haupt { flex: 1; }
+.aktionsleiste[hidden] { display: none; }
 
 /* Karten und Knöpfe */
 .karte {
@@ -107,21 +130,55 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
 .chip.an { background: var(--gruen); border-color: var(--gruen); color: #fff; }
 
 /* Kopfleiste des laufenden Abends */
-.abendkopf { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.abendkopf { margin-bottom: 10px; }
 .abendkopf .datum { font-size: 1.15rem; font-weight: 600; }
 
 /* Spielerkacheln */
 .kacheln {
   display: grid; gap: 12px;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
 }
 .kachel {
   text-align: left;
   background: var(--flaeche); border: 1px solid var(--linie);
-  border-radius: var(--radius); padding: 14px; min-height: 108px;
+  border-radius: var(--radius); padding: 14px; min-height: 100px;
   display: flex; flex-direction: column; gap: 6px;
 }
 .kachel:active { background: var(--flaeche-2); }
+
+/* Spielerzeilen mit Direktknöpfen (schnelles Erfassen) */
+.spielerliste { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+.spielerliste > * { min-width: 0; }
+@media (min-width: 900px) { .spielerliste { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } }
+.spielerzeile {
+  display: flex; align-items: stretch; gap: 6px;
+  background: var(--flaeche); border: 1px solid var(--linie);
+  border-radius: var(--radius); padding: 6px;
+}
+.spielerzeile .wer {
+  flex: 1; min-width: 0; text-align: left;
+  background: transparent; border: 0; padding: 4px 6px;
+  display: flex; flex-direction: column; justify-content: center;
+}
+.spielerzeile .name { font-size: 1.15rem; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.spielerzeile .betrag { font-size: .9rem; color: var(--gruen-hell); font-weight: 600; }
+.direkt {
+  flex: none; width: 54px; min-height: 58px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  border-radius: 12px; border: 1px solid var(--linie); background: var(--flaeche-2);
+}
+.direkt .symbol { font-size: 1.45rem; line-height: 1.1; }
+.direkt .anzahl { font-size: .95rem; font-weight: 700; }
+.direkt .anzahl.null { color: var(--text-leise); font-weight: 400; }
+.direkt:active { background: var(--gruen); color: #fff; transform: scale(.95); }
+.direkt.mehr { width: 44px; font-size: 1.4rem; background: transparent; }
+@media (max-width: 360px) { .direkt { width: 50px; } .direkt.mehr { width: 36px; } }
+
+/* Schritte im Spiel-Blatt */
+.schritt { font-weight: 700; margin: 4px 0 8px; }
+.blatt-koerper .chips + .abstand-klein { margin-top: 10px; }
+.abstand-klein { margin-top: 10px; }
+#dlg-spiel .chip { min-height: 48px; }
 .kachel .name { font-size: 1.2rem; font-weight: 700; overflow-wrap: anywhere; }
 .kachel .betrag { font-weight: 600; color: var(--gruen-hell); }
 .kachel .zaehler { font-size: .9rem; color: var(--text-leise); display: flex; flex-wrap: wrap; gap: 4px 10px; }
@@ -146,6 +203,15 @@ dialog.blatt {
   box-shadow: 0 12px 40px rgba(0,0,0,.35);
 }
 dialog.blatt::backdrop { background: rgba(0,0,0,.45); }
+/* Am Handy als Blatt von unten, volle Breite */
+@media (max-width: 599px) {
+  dialog.blatt {
+    width: 100vw; max-width: 100vw;
+    margin: auto 0 0; border-radius: 18px 18px 0 0;
+    max-height: 92dvh;
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
 .blatt-kopf {
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
   padding: 14px 16px; border-bottom: 1px solid var(--linie);
@@ -194,7 +260,10 @@ td.null { color: var(--linie); }
 
 /* Einstellungen */
 .liste-bearb { display: grid; gap: 8px; }
-.bearb { display: flex; gap: 8px; align-items: center; }
+.bearb { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.bearb input.name { flex: 1 1 140px; min-width: 0; width: auto; }
+.bearb .knoepfe { display: flex; gap: 8px; margin-left: auto; }
+.liste-bearb.ereignisse .bearb { padding-bottom: 10px; border-bottom: 1px solid var(--linie); }
 .bearb input.symbol { width: 64px; flex: none; text-align: center; }
 .bearb input.preis { width: 96px; flex: none; text-align: right; }
 .bearb .klein { min-height: 46px; padding: 6px 12px; border-radius: 10px; border: 1px solid var(--linie); background: var(--flaeche-2); flex: none; }
@@ -208,15 +277,20 @@ td.null { color: var(--linie); }
 
 /* Kurzer Hinweis unten */
 .hinweis {
-  position: fixed; left: 50%; transform: translateX(-50%);
-  bottom: calc(env(safe-area-inset-bottom) + 18px);
+  position: fixed; left: 16px; right: 16px; margin: 0 auto; width: fit-content; max-width: 520px;
+  bottom: calc(var(--reiter-hoehe) + env(safe-area-inset-bottom) + 14px);
   background: var(--text); color: var(--grund);
   padding: 10px 12px 10px 18px; border-radius: 999px;
   display: flex; align-items: center; gap: 12px;
-  max-width: calc(100vw - 32px);
   box-shadow: 0 6px 24px rgba(0,0,0,.3); z-index: 50;
 }
-.hinweis button { background: transparent; border: 1px solid currentColor; color: inherit; border-radius: 999px; padding: 6px 14px; }
+.hinweis span { flex: 1; min-width: 0; }
+.hinweis button { flex: none; white-space: nowrap; background: transparent; border: 1px solid currentColor; color: inherit; border-radius: 999px; padding: 6px 14px; }
 .hinweis[hidden] { display: none; }
 
 .leer { text-align: center; padding: 28px 12px; color: var(--text-leise); }
+
+/* Hinweis über der Aktionsleiste, Rückgängig gut treffbar */
+body.mit-aktion .hinweis { bottom: calc(var(--reiter-hoehe) + var(--aktion-hoehe) + env(safe-area-inset-bottom) + 10px); }
+.hinweis { font-size: 1rem; }
+.hinweis button { min-height: 44px; padding: 6px 16px; font-weight: 700; }

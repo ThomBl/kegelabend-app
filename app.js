@@ -2,9 +2,10 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '2';
+const APP_VERSION = '3';
 const SPEICHER_KEY = 'kegelabend-daten';
-const SCHEMA = 1;
+const SCHEMA = 2;
+const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
 
 // ---------- Daten ----------
 
@@ -19,6 +20,10 @@ function standardDaten() {
       { id: 'kranz', name: 'Kranz', symbol: '👑', preis: 0, aktiv: true },
     ],
     spielPreise: { gewonnen: 0, verloren: 50 },   // Cent pro Spiel
+    spielVorlagen: [           // Auswahl beim Spiel eintragen, in den Einstellungen pflegbar
+      'In die Vollen', 'Abräumen', 'Hohe Hausnummer', 'Niedrige Hausnummer',
+      'Tannenbaum', 'Fuchsjagd', 'Kegelbillard', 'Elfern',
+    ],
     abende: [],                // {id, datum, erstellt, teilnehmer[], buchungen[], spiele[], abgeschlossen}
     aktuellerAbend: null,
     letzteSicherung: null,
@@ -153,6 +158,9 @@ function zeichnen() {
   document.title = daten.verein || 'Kegelabend';
   const ansichten = { abend: ansichtAbend, abrechnung: ansichtAbrechnung, statistik: ansichtStatistik, einstellungen: ansichtEinstellungen };
   $('#inhalt').innerHTML = ansichten[ui.ansicht]();
+  const leiste = ui.ansicht === 'abend' && !!aktuellerAbend();
+  $('#aktionsleiste').hidden = !leiste;
+  document.body.classList.toggle('mit-aktion', leiste);
   if (ui.blatt) blattZeichnen();
   if (ui.spiel) spielZeichnen();
   bildschirmWachHalten();
@@ -192,18 +200,25 @@ function abendStart() {
 
 function laufenderAbend(a) {
   const ausw = auswerten([a]);
-  const evs = daten.ereignisse;
-  const kacheln = [...a.teilnehmer].sort(nachName).map((id) => {
+  const schnell = daten.ereignisse.filter((e) => e.aktiv).slice(0, SCHNELL_ANZAHL);
+  const zeilen = [...a.teilnehmer].sort(nachName).map((id) => {
     const z = ausw.get(id) || leereZeile();
-    const zaehl = evs.filter((e) => z.ereignisse[e.id]).map((e) => `<span>${esc(e.symbol)} ${z.ereignisse[e.id]}</span>`);
-    if (z.gewonnen || z.verloren) zaehl.push(`<span>🏆 ${z.gewonnen}</span><span>❌ ${z.verloren}</span>`);
+    const spiele = z.gewonnen || z.verloren ? ` · 🏆${z.gewonnen} ❌${z.verloren}` : '';
     return `
-      <button class="kachel" data-aktion="spieler-oeffnen" data-id="${id}">
-        <span class="name">${esc(mitgliedName(id))}</span>
-        <span class="betrag">${euro(z.betrag)}</span>
-        <span class="zaehler">${zaehl.join('') || '–'}</span>
-      </button>`;
+      <div class="spielerzeile">
+        <button class="wer" data-aktion="spieler-oeffnen" data-id="${id}">
+          <span class="name">${esc(mitgliedName(id))}</span>
+          <span class="betrag">${euro(z.betrag)}${spiele}</span>
+        </button>
+        ${schnell.map((e) => `
+          <button class="direkt" data-aktion="schnell-buchen" data-id="${id}" data-ereignis="${e.id}" aria-label="${esc(e.name)} für ${esc(mitgliedName(id))}">
+            <span class="symbol">${esc(e.symbol)}</span>
+            <span class="anzahl ${z.ereignisse[e.id] ? '' : 'null'}">${z.ereignisse[e.id] || 0}</span>
+          </button>`).join('')}
+        <button class="direkt mehr" data-aktion="spieler-oeffnen" data-id="${id}" aria-label="Alles für ${esc(mitgliedName(id))}">⋯</button>
+      </div>`;
   }).join('');
+  const legende = schnell.map((e) => `${esc(e.symbol)} ${esc(e.name)}`).join(' · ');
 
   const eintraege = [
     ...a.buchungen.map((b) => {
@@ -219,17 +234,11 @@ function laufenderAbend(a) {
 
   return `
   <div class="abendkopf">
-    <div>
-      <div class="datum">${esc(datumLang(a.datum))}</div>
-      <div class="leise">${a.teilnehmer.length} dabei · ${a.spiele.length} ${a.spiele.length === 1 ? 'Spiel' : 'Spiele'} · Kasse ${euro(kasse(ausw))}</div>
-    </div>
-    <div class="zeile">
-      <button class="knopf haupt" data-aktion="spiel-neu">🏁 Spiel eintragen</button>
-      <button class="knopf" data-aktion="teilnehmer-oeffnen">＋ Person</button>
-    </div>
+    <div class="datum">${esc(datumLang(a.datum))}</div>
+    <div class="leise">${a.teilnehmer.length} dabei · ${a.spiele.length} ${a.spiele.length === 1 ? 'Spiel' : 'Spiele'} · Kasse ${euro(kasse(ausw))}</div>
   </div>
-  <p class="leise">Namen antippen, um Pumpe, 9er usw. zu buchen.</p>
-  <div class="kacheln">${kacheln}</div>
+  <p class="leise">${legende ? `Knopf antippen = eins dazu (${legende}). ` : ''}Name oder ⋯ antippen = alles andere.</p>
+  <div class="spielerliste">${zeilen}</div>
 
   <section class="karte abstand">
     <h3 style="margin-top:0">Verlauf</h3>
@@ -306,7 +315,10 @@ function spielZeichnen() {
   const dlg = $('#dlg-spiel');
   if (!a || !ui.spiel) { if (dlg.open) dlg.close(); return; }
   const s = ui.spiel;
-  const namen = [...new Set(daten.abende.flatMap((x) => x.spiele.map((sp) => sp.name)).filter(Boolean))].sort((x, y) => x.localeCompare(y, 'de'));
+  const vorlagen = daten.spielVorlagen || [];
+  const namen = [...new Set(daten.abende.flatMap((x) => x.spiele.map((sp) => sp.name)).filter(Boolean))]
+    .filter((n) => !vorlagen.includes(n)).sort((x, y) => x.localeCompare(y, 'de'));
+  const eigenerName = vorlagen.includes(s.name) ? '' : s.name;
   const zaehl = { g: 0, v: 0 };
   for (const w of Object.values(s.erg)) if (w in zaehl) zaehl[w]++;
   const p = daten.spielPreise;
@@ -315,10 +327,13 @@ function spielZeichnen() {
   $('#dlg-spiel-inhalt').innerHTML = `
     <div class="blatt-kopf"><h2>Spiel eintragen</h2><button class="zu" data-aktion="spiel-zu" aria-label="Schließen">✕</button></div>
     <div class="blatt-koerper">
-      <label class="feld"><span>Spiel (optional)</span>
-        <input type="text" id="spiel-name" list="spielnamen" value="${esc(s.name)}" placeholder="z. B. Abräumen, Tannenbaum …" autocomplete="off">
-        <datalist id="spielnamen">${namen.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
-      </label>
+      <p class="schritt">1. Welches Spiel?</p>
+      <div class="chips">
+        ${vorlagen.map((n) => `<button class="chip ${s.name === n ? 'an' : ''}" data-aktion="spiel-vorlage" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
+      </div>
+      <input type="text" id="spiel-name" class="abstand-klein" list="spielnamen" value="${esc(eigenerName)}" placeholder="… oder anderes Spiel eintippen" autocomplete="off">
+      <datalist id="spielnamen">${namen.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <p class="schritt">2. Wer hat gewonnen, wer verloren?</p>
       ${[...a.teilnehmer].sort(nachName).map((id) => `
         <div class="ergebniszeile">
           <span class="name">${esc(mitgliedName(id))}</span>
@@ -483,7 +498,7 @@ function ansichtEinstellungen() {
     <div class="liste-bearb">
       ${mitglieder.map((m) => `
         <div class="bearb ${m.aktiv ? '' : 'inaktiv'}">
-          <input type="text" value="${esc(m.name)}" data-aendern="mitglied-name" data-id="${m.id}" aria-label="Name">
+          <input type="text" class="name" value="${esc(m.name)}" data-aendern="mitglied-name" data-id="${m.id}" aria-label="Name">
           <button class="klein" data-aktion="mitglied-aktiv" data-id="${m.id}">${m.aktiv ? 'aktiv' : 'inaktiv'}</button>
           <button class="klein" data-aktion="mitglied-weg" data-id="${m.id}" aria-label="Löschen">🗑</button>
         </div>`).join('') || '<p class="leise">Noch keine Mitglieder.</p>'}
@@ -497,15 +512,18 @@ function ansichtEinstellungen() {
 
   <section class="karte">
     <h2>Ereignisse und Strafgelder</h2>
-    <div class="liste-bearb">
+    <p class="leise">Symbol, Name, Strafgeld in €. Die ersten ${SCHNELL_ANZAHL} eingeschalteten stehen beim Abend als Direktknopf neben jedem Namen; mit ↑ nach vorne holen.</p>
+    <div class="liste-bearb ereignisse">
       ${daten.ereignisse.map((e, i) => `
         <div class="bearb ${e.aktiv ? '' : 'inaktiv'}">
           <input type="text" class="symbol" value="${esc(e.symbol)}" data-aendern="ereignis-symbol" data-id="${e.id}" aria-label="Symbol">
-          <input type="text" value="${esc(e.name)}" data-aendern="ereignis-name" data-id="${e.id}" aria-label="Name">
+          <input type="text" class="name" value="${esc(e.name)}" data-aendern="ereignis-name" data-id="${e.id}" aria-label="Name">
           <input type="text" class="preis" inputmode="decimal" value="${preisText(e.preis)}" data-aendern="ereignis-preis" data-id="${e.id}" aria-label="Preis in Euro">
-          <button class="klein" data-aktion="ereignis-hoch" data-id="${e.id}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
-          <button class="klein" data-aktion="ereignis-aktiv" data-id="${e.id}">${e.aktiv ? 'an' : 'aus'}</button>
-          <button class="klein" data-aktion="ereignis-weg" data-id="${e.id}" aria-label="Löschen">🗑</button>
+          <div class="knoepfe">
+            <button class="klein" data-aktion="ereignis-hoch" data-id="${e.id}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
+            <button class="klein" data-aktion="ereignis-aktiv" data-id="${e.id}">${e.aktiv ? 'an' : 'aus'}</button>
+            <button class="klein" data-aktion="ereignis-weg" data-id="${e.id}" aria-label="Löschen">🗑</button>
+          </div>
         </div>`).join('')}
     </div>
     <button class="knopf abstand" data-aktion="ereignis-neu">＋ Neues Ereignis</button>
@@ -517,6 +535,24 @@ function ansichtEinstellungen() {
         <input type="text" inputmode="decimal" value="${preisText(daten.spielPreise.verloren)}" data-aendern="spielpreis" data-art="verloren"></label>
     </div>
     <p class="leise">Preisänderungen gelten nur für neue Buchungen; schon Gebuchtes behält seinen Preis.</p>
+  </section>
+
+  <section class="karte">
+    <h2>Spiele zur Auswahl</h2>
+    <div class="liste-bearb">
+      ${(daten.spielVorlagen || []).map((n, i) => `
+        <div class="bearb">
+          <input type="text" class="name" value="${esc(n)}" data-aendern="vorlage-name" data-i="${i}" aria-label="Spielname">
+          <div class="knoepfe">
+            <button class="klein" data-aktion="vorlage-hoch" data-i="${i}" ${i ? '' : 'disabled'} aria-label="nach oben">↑</button>
+            <button class="klein" data-aktion="vorlage-weg" data-i="${i}" aria-label="Löschen">🗑</button>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="zeile abstand">
+      <input type="text" id="neu-vorlage" placeholder="Neues Spiel" enterkeyhint="done" autocomplete="off" data-enter="vorlage-neu" style="flex:1">
+      <button class="knopf" data-aktion="vorlage-neu">Hinzufügen</button>
+    </div>
   </section>
 
   <section class="karte">
@@ -612,6 +648,21 @@ const aktionen = {
     $('#dlg-spieler').showModal();
   },
   'blatt-zu'() { $('#dlg-spieler').close(); },
+  'schnell-buchen'(el) {
+    const a = aktuellerAbend();
+    const e = ereignis(el.dataset.ereignis);
+    const id = el.dataset.id;
+    if (!a || !e) return;
+    const b = { id: neueId(), zeit: Date.now(), mitglied: id, ereignis: e.id, preis: e.preis };
+    a.buchungen.push(b);
+    speichern();
+    vibrieren();
+    zeichnen();
+    hinweis(`${e.symbol} ${e.name} für ${mitgliedName(id)}`, {
+      text: 'Rückgängig',
+      tun: () => { a.buchungen = a.buchungen.filter((x) => x.id !== b.id); speichern(); zeichnen(); },
+    });
+  },
   buchen(el) {
     const a = aktuellerAbend();
     const e = ereignis(el.dataset.ereignis);
@@ -679,6 +730,10 @@ const aktionen = {
     $('#dlg-spiel').showModal();
   },
   'spiel-zu'() { $('#dlg-spiel').close(); },
+  'spiel-vorlage'(el) {
+    ui.spiel.name = ui.spiel.name === el.dataset.name ? '' : el.dataset.name;
+    spielZeichnen();
+  },
   'spiel-setzen'(el) {
     ui.spiel.erg[el.dataset.id] = el.dataset.wert;
     spielZeichnen();
@@ -778,6 +833,29 @@ const aktionen = {
     speichern();
     zeichnen();
   },
+  'vorlage-neu'() {
+    const feld = $('#neu-vorlage');
+    const name = feld?.value.trim();
+    if (!name) { feld?.focus(); return; }
+    daten.spielVorlagen = daten.spielVorlagen || [];
+    if (!daten.spielVorlagen.includes(name)) daten.spielVorlagen.push(name);
+    speichern();
+    zeichnen();
+    $('#neu-vorlage')?.focus();
+  },
+  'vorlage-hoch'(el) {
+    const i = +el.dataset.i, v = daten.spielVorlagen;
+    if (i > 0) [v[i - 1], v[i]] = [v[i], v[i - 1]];
+    speichern();
+    zeichnen();
+  },
+  'vorlage-weg'(el) {
+    const name = daten.spielVorlagen[+el.dataset.i];
+    if (!confirm(`„${name}“ aus der Auswahl nehmen? Schon gespielte Spiele bleiben erhalten.`)) return;
+    daten.spielVorlagen.splice(+el.dataset.i, 1);
+    speichern();
+    zeichnen();
+  },
   'ereignis-neu'() {
     const e = { id: neueId(), name: 'Neues Ereignis', symbol: '⭐', preis: 0, aktiv: true };
     daten.ereignisse.push(e);
@@ -845,6 +923,12 @@ const aenderungen = {
     const m = mitglied(el.dataset.id);
     if (!m) return;
     if (el.value.trim()) m.name = el.value.trim();
+    speichern();
+    zeichnen();
+  },
+  'vorlage-name'(el) {
+    const n = el.value.trim();
+    if (n) daten.spielVorlagen[+el.dataset.i] = n;
     speichern();
     zeichnen();
   },
