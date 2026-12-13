@@ -184,6 +184,12 @@ label.feld span { display: block; font-size: .9rem; color: var(--text-leise); ma
 
 /* Schritte im Spiel-Blatt */
 .schritt { font-weight: 700; margin: 4px 0 8px; }
+.schritt-zeile { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.schritt-zeile .schritt { margin: 4px 0; }
+.knopf.wuerfel { flex: none; min-height: 44px; padding: 6px 14px; margin-bottom: 4px; }
+.knopf.wuerfel span { display: inline-block; font-size: 1.3rem; line-height: 1; }
+.knopf.wuerfel.rollt span { animation: wuerfeln .45s ease-out; }
+@keyframes wuerfeln { from { transform: rotate(-360deg) scale(.6); } to { transform: rotate(0) scale(1); } }
 .blatt-koerper .chips + .abstand-klein { margin-top: 10px; }
 .abstand-klein { margin-top: 10px; }
 #dlg-spiel .chip { min-height: 48px; }

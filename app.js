@@ -2,7 +2,7 @@
 // Kegelabend erfassen und abrechnen.
 // Alle Daten liegen im localStorage des Geräts. Bei Änderungen APP_VERSION und CACHE in sw.js hochzählen.
 
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 const SPEICHER_KEY = 'kegelabend-daten';
 const SCHEMA = 8;
 const SCHNELL_ANZAHL = 3;   // so viele Ereignisse stehen als Direktknopf in der Spielerzeile
@@ -578,7 +578,10 @@ function spielZeichnen() {
   $('#dlg-spiel-inhalt').innerHTML = `
     <div class="blatt-kopf"><h2>Spiel eintragen</h2><button class="zu" data-aktion="spiel-zu" aria-label="Schließen">✕</button></div>
     <div class="blatt-koerper">
-      <p class="schritt">1. Welches Spiel? <span class="leise">(seitlich wischen)</span></p>
+      <div class="schritt-zeile">
+        <p class="schritt">1. Welches Spiel? <span class="leise">(seitlich wischen)</span></p>
+        <button class="knopf wuerfel ${s.gewuerfelt ? 'rollt' : ''}" data-aktion="spiel-zufall" ${reihe.length ? '' : 'disabled'} aria-label="Spiel per Zufall auswählen" title="Spiel per Zufall"><span>🎲</span> Zufall</button>
+      </div>
       <div class="chips wischreihe">
         ${reihe.map((n) => `<button class="chip ${s.name === n ? 'an' : ''}" data-aktion="spiel-vorlage" data-name="${esc(n)}">${esc(n)}</button>`).join('')}
         <button class="chip ${eigenesOffen ? 'an' : ''}" data-aktion="spiel-eigen">✏️ Anderes</button>
@@ -1352,6 +1355,20 @@ const aktionen = {
     ui.spiel.name = ui.spiel.name === el.dataset.name ? '' : el.dataset.name;
     ui.spiel.eigen = false;
     spielZeichnen();
+  },
+  // Würfel: zufälliges Spiel aus der Auswahl, heute noch nicht gespielte bevorzugt, nie dasselbe zweimal hintereinander
+  'spiel-zufall'() {
+    const a = aktuellerAbend();
+    const alle = daten.spielVorlagen.map((v) => v.name).filter((n) => n !== ui.spiel.name);
+    if (!a || !alle.length) return;
+    const heute = new Set(a.spiele.filter((sp) => !sp.einzeln).map((sp) => sp.name));
+    const neu = alle.filter((n) => !heute.has(n));
+    const topf = neu.length ? neu : alle;
+    ui.spiel.name = topf[Math.floor(Math.random() * topf.length)];
+    ui.spiel.eigen = false;
+    ui.spiel.gewuerfelt = true;
+    spielZeichnen();
+    ui.spiel.gewuerfelt = false;
   },
   'spiel-eigen'() {
     ui.spiel.eigen = true;
